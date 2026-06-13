@@ -143,7 +143,12 @@ class TestScanRunnerEvents:
             SimpleNamespace(url="http://localhost:3000/dashboard", status_code=302),
         ]
 
-        def crawl_side_effect(session, cfg, *, on_page=None, network_listener=None):
+        def crawl_side_effect(session, cfg, *, on_page=None, network_listener=None, on_progress=None):
+            assert on_progress is not None
+            on_progress({
+                "type": "page_crawl_started",
+                "data": {"url": "http://localhost:3000/"},
+            })
             for page in pages:
                 if on_page:
                     on_page(page)
@@ -169,6 +174,11 @@ class TestScanRunnerEvents:
             {"url": "http://localhost:3000/", "status_code": 200},
             {"url": "http://localhost:3000/dashboard", "status_code": 302},
         ]
+        assert any(
+            event.type == "page_crawl_started"
+            and event.data == {"url": "http://localhost:3000/"}
+            for event in events
+        )
 
     @pytest.mark.asyncio
     async def test_result_is_stored_after_run(self) -> None:

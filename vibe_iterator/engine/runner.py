@@ -320,7 +320,11 @@ class ScanRunner:
                 storage.capture(session)
 
             crawled_pages = nav_mod.crawl_pages(
-                session, self.config, on_page=_on_page, network_listener=network
+                session,
+                self.config,
+                on_page=_on_page,
+                network_listener=network,
+                on_progress=self._on_page_progress,
             )
             self._result.pages_crawled = [
                 {"url": page.url, "status_code": page.status_code} for page in crawled_pages
@@ -640,6 +644,9 @@ class ScanRunner:
             self.on_event(event)
         except Exception:
             pass
+
+    def _on_page_progress(self, event: dict[str, Any]) -> None:
+        self._emit(event["type"], event["data"])
 
 
 # --------------------------------------------------------------------------- #
