@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from typing import Any
 from urllib.parse import urlparse
 
+from vibe_iterator.evidence.trace import TraceAction, TraceStatus
 from vibe_iterator.scanners.base import BaseScanner, Finding, Severity
 
 _PROBE_BODY = json.dumps({
@@ -71,6 +73,7 @@ class Scanner(BaseScanner):
         target = config.target.rstrip("/")
         backend_base = (getattr(config, "backend_url", None) or target).rstrip("/")
         stack = config.stack.backend if hasattr(config, "stack") else "unknown"
+        trace_recorder = listeners.get("trace_recorder")
         # Origin is always the frontend URL — what the browser sends when hitting the backend
         origin = target
 
@@ -79,17 +82,41 @@ class Scanner(BaseScanner):
             if path in probed_paths:
                 continue
             probed_paths.add(path)
-            _probe_endpoint(backend_base, path, label, stack, findings, self, origin, inventory_evidence)
+            _probe_endpoint(
+                backend_base,
+                path,
+                label,
+                stack,
+                findings,
+                self,
+                origin,
+                inventory_evidence,
+                trace_recorder=trace_recorder,
+                config=config,
+            )
 
         for path_variants, label in _AUTH_ENDPOINTS:
             unprobed_variants = [path for path in path_variants if path not in probed_paths]
             if not unprobed_variants:
                 continue
             path = _find_active_path(backend_base, unprobed_variants, origin)
-            if path is None or path in probed_paths:
+            if path is None:
+                _record_skipped_auth_group(trace_recorder, label, unprobed_variants)
+                continue
+            if path in probed_paths:
                 continue
             probed_paths.add(path)
-            _probe_endpoint(backend_base, path, label, stack, findings, self, origin)
+            _probe_endpoint(
+                backend_base,
+                path,
+                label,
+                stack,
+                findings,
+                self,
+                origin,
+                trace_recorder=trace_recorder,
+                config=config,
+            )
 
         if getattr(config, "rate_limit_deep_scan", False):
             network = listeners.get("network")
@@ -108,7 +135,17 @@ class Scanner(BaseScanner):
                         break
                 for path in extra:
                     label = path.rstrip("/").split("/")[-1].replace("-", " ").title()
-                    _probe_endpoint(backend_base, path, label, stack, findings, self, origin)
+                    _probe_endpoint(
+                        backend_base,
+                        path,
+                        label,
+                        stack,
+                        findings,
+                        self,
+                        origin,
+                        trace_recorder=trace_recorder,
+                        config=config,
+                    )
 
         return findings
 
@@ -215,10 +252,14 @@ def _probe_endpoint(
     scanner: BaseScanner,
     origin: str,
     inventory_evidence: dict[str, str] | None = None,
+    *,
+    trace_recorder: Any | None = None,
+    config: Any | None = None,
 ) -> None:
     """Phase 1 burst + Phase 2 Retry-After check for one endpoint."""
     url = base + path
     codes: list[int] = []
+    actions: list[TraceAction] = []
     found_429 = False
     retry_after: str | None = None
     lockout_at: int | None = None
@@ -227,8 +268,25 @@ def _probe_endpoint(
     lockout_body: str = ""
 
     for i in range(_BURST_COUNT):
+        if i > 0:
+            _sleep_between_probes(config)
         code, headers, body = _post_full(url, origin)
+        actions.append(_trace_action(i + 1, url, origin, code, headers, body))
         if code is None:
+            _record_rate_limit_trace(
+                trace_recorder,
+                label=label,
+                path=path,
+                url=url,
+                status=TraceStatus.INCONCLUSIVE,
+                actions=actions,
+                observed_behavior=f"Attempt {i + 1} did not receive an HTTP response.",
+                verdict_reason=(
+                    "The scanner could not classify rate limiting because the request timed "
+                    "out or failed."
+                ),
+                recommendation=None,
+            )
             # Connection error or timeout — silently skip; not enough signal to classify
             break
 
@@ -256,19 +314,204 @@ def _probe_endpoint(
 
     if found_429:
         if not retry_after:
-            findings.append(_finding_c(scanner, url, path, label, stack, inventory_evidence))
+            finding = _finding_c(scanner, url, path, label, stack, inventory_evidence)
+            findings.append(finding)
+            _record_rate_limit_trace(
+                trace_recorder,
+                label=label,
+                path=path,
+                url=url,
+                status=TraceStatus.FAILED,
+                actions=actions,
+                observed_behavior=f"Received HTTP 429 on attempt {len(actions)} without Retry-After.",
+                verdict_reason=(
+                    "The endpoint throttled repeated attempts but did not tell clients when to retry."
+                ),
+                recommendation=_REMEDIATION_C,
+                finding_id=finding.id,
+            )
+        else:
+            _record_rate_limit_trace(
+                trace_recorder,
+                label=label,
+                path=path,
+                url=url,
+                status=TraceStatus.PASSED,
+                actions=actions,
+                observed_behavior=f"Received HTTP 429 with Retry-After on attempt {len(actions)}.",
+                verdict_reason=(
+                    "The endpoint throttled repeated attempts and included Retry-After guidance."
+                ),
+                recommendation=None,
+            )
         return
 
     if lockout_at is not None:
-        findings.append(_finding_b(
+        finding = _finding_b(
             scanner, url, path, label, stack,
             lockout_at, lockout_code_before or 0, lockout_code_after or 0, lockout_body,
             inventory_evidence,
-        ))
+        )
+        findings.append(finding)
+        _record_rate_limit_trace(
+            trace_recorder,
+            label=label,
+            path=path,
+            url=url,
+            status=TraceStatus.FAILED,
+            actions=actions,
+            observed_behavior=(
+                f"Attempt {lockout_at} changed from HTTP {lockout_code_before or 0} "
+                f"to HTTP {lockout_code_after or 0}, which looks like account lockout."
+            ),
+            verdict_reason="The endpoint appears to lock accounts instead of throttling attackers.",
+            recommendation=_REMEDIATION_B.format(label=label),
+            finding_id=finding.id,
+        )
         return
 
     if len(codes) >= _BURST_COUNT and not all(c == 403 for c in codes):
-        findings.append(_finding_a(scanner, url, path, label, stack, codes, inventory_evidence))
+        finding = _finding_a(scanner, url, path, label, stack, codes, inventory_evidence)
+        findings.append(finding)
+        _record_rate_limit_trace(
+            trace_recorder,
+            label=label,
+            path=path,
+            url=url,
+            status=TraceStatus.FAILED,
+            actions=actions,
+            observed_behavior=(
+                f"Sent {len(codes)} consecutive failed attempts and never received HTTP 429."
+            ),
+            verdict_reason="The endpoint allowed the full burst without slowing repeated attempts.",
+            recommendation=_REMEDIATION_A.format(label=label),
+            finding_id=finding.id,
+        )
+        return
+
+    if actions:
+        _record_rate_limit_trace(
+            trace_recorder,
+            label=label,
+            path=path,
+            url=url,
+            status=TraceStatus.INCONCLUSIVE,
+            actions=actions,
+            observed_behavior="The endpoint did not provide enough signal to classify rate limiting.",
+            verdict_reason=(
+                "The scanner avoids reporting a rate-limit finding when responses are uniformly "
+                "forbidden or ambiguous."
+            ),
+            recommendation=None,
+        )
+
+
+def _record_skipped_auth_group(
+    trace_recorder: Any | None,
+    label: str,
+    variants: list[str],
+) -> None:
+    if trace_recorder is None:
+        return
+
+    trace_recorder.record(
+        scanner="rate_limit_check",
+        check_name=f"{label} burst rate limit",
+        check_family="Rate Limiting",
+        target=", ".join(f"POST {path}" for path in variants),
+        status=TraceStatus.SKIPPED,
+        security_expectation="Auth-sensitive endpoints should throttle repeated failed attempts.",
+        common_exploit="Credential stuffing and brute-force login burst",
+        observed_behavior="No active endpoint was found for this auth route group.",
+        verdict_reason=(
+            "The scanner skipped the burst because route discovery did not prove that this endpoint exists."
+        ),
+        recommendation=None,
+        metadata={"candidate_paths": variants},
+    )
+
+
+def _record_rate_limit_trace(
+    trace_recorder: Any | None,
+    *,
+    label: str,
+    path: str,
+    url: str,
+    status: TraceStatus,
+    actions: list[TraceAction],
+    observed_behavior: str,
+    verdict_reason: str,
+    recommendation: str | None,
+    finding_id: str | None = None,
+) -> None:
+    if trace_recorder is None:
+        return
+
+    trace_recorder.record(
+        scanner="rate_limit_check",
+        check_name=f"{label} burst rate limit",
+        check_family="Rate Limiting",
+        target=f"POST {path}",
+        target_url=url,
+        status=status,
+        security_expectation=(
+            "Repeated failed auth attempts should receive HTTP 429 with Retry-After by attempt 6."
+        ),
+        common_exploit="Credential stuffing and brute-force login burst",
+        actions=actions,
+        observed_behavior=observed_behavior,
+        verdict_reason=verdict_reason,
+        recommendation=recommendation,
+        finding_id=finding_id,
+        metadata={"attempts": len(actions)},
+    )
+
+
+def _trace_action(
+    attempt: int,
+    url: str,
+    origin: str,
+    code: int | None,
+    headers: dict,
+    body: str,
+) -> TraceAction:
+    return TraceAction(
+        label=f"burst attempt {attempt}",
+        request={
+            "method": "POST",
+            "url": url,
+            "headers": {
+                "content-type": "application/json",
+                "origin": origin,
+            },
+            "json": _probe_payload(),
+        },
+        response={
+            "status": code,
+            "headers": headers,
+            "json": _json_or_excerpt(body),
+        },
+    )
+
+
+def _probe_payload() -> dict[str, Any]:
+    return json.loads(_PROBE_BODY.decode("utf-8"))
+
+
+def _json_or_excerpt(body: str) -> Any:
+    try:
+        return json.loads(body)
+    except (TypeError, json.JSONDecodeError):
+        return {"body_excerpt": body[:500]}
+
+
+def _sleep_between_probes(config: Any | None) -> None:
+    timing = getattr(config, "scan_timing", None)
+    delay_ms = getattr(timing, "between_active_probes_ms", 0)
+    if isinstance(delay_ms, bool) or not isinstance(delay_ms, (int, float)):
+        return
+    if delay_ms > 0:
+        time.sleep(delay_ms / 1000)
 
 
 def _post_once(url: str, origin: str) -> int | None:

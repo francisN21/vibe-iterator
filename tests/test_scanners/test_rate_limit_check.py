@@ -4,6 +4,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 from vibe_iterator.api_inventory import ApiEndpoint, ApiInventory
+from vibe_iterator.evidence.trace import TraceRecorder
 from vibe_iterator.scanners.base import Severity
 from vibe_iterator.scanners.rate_limit_check import Scanner, _find_active_path
 
@@ -14,6 +15,7 @@ def _make_config(deep_scan: bool = False, backend_url: str | None = None) -> Mag
     cfg.stack.backend = "custom"
     cfg.rate_limit_deep_scan = deep_scan
     cfg.backend_url = backend_url
+    cfg.scan_timing.between_active_probes_ms = 0
     return cfg
 
 
@@ -35,6 +37,8 @@ def _run(
     burst_responses: list[tuple] | None = None,
     deep_scan: bool = False,
     network_post_urls: list[str] | None = None,
+    trace_recorder=None,
+    between_active_probes_ms: int = 0,
 ) -> list:
     """
     active_path: what _find_active_path returns (None = endpoint absent).
@@ -43,6 +47,7 @@ def _run(
     """
     scanner = Scanner()
     config = _make_config(deep_scan=deep_scan)
+    config.scan_timing.between_active_probes_ms = between_active_probes_ms
     network = _make_network(network_post_urls)
 
     if burst_responses is None:
@@ -61,9 +66,12 @@ def _run(
                return_value=active_path), \
          patch("vibe_iterator.scanners.rate_limit_check._post_full",
                side_effect=_side_effect):
+        listeners = {"network": network}
+        if trace_recorder is not None:
+            listeners["trace_recorder"] = trace_recorder
         return scanner.run(
             session=None,
-            listeners={"network": network},
+            listeners=listeners,
             config=config,
         )
 
@@ -90,10 +98,41 @@ def test_finding_a_evidence_structure():
     assert "expected_behavior" in ev
 
 
+def test_rate_limit_records_failed_burst_trace() -> None:
+    recorder = TraceRecorder()
+
+    findings = _run(
+        burst_responses=[
+            (401, {"content-type": "application/json"}, '{"error":"invalid credentials"}')
+        ] * 10,
+        trace_recorder=recorder,
+    )
+
+    events = recorder.to_list()
+    assert len(findings) == 1
+    assert events[0]["scanner"] == "rate_limit_check"
+    assert events[0]["status"] == "failed"
+    assert events[0]["common_exploit"] == "Credential stuffing and brute-force login burst"
+    assert len(events[0]["actions"]) == 10
+    assert events[0]["actions"][0]["response"]["status"] == 401
+    assert events[0]["actions"][0]["response"]["json"] == {"error": "invalid credentials"}
+    assert events[0]["finding_id"] == findings[0].id
+    assert events[0]["recommendation"]
+
+
 def test_all_endpoints_404_no_findings():
     """If all path variants 404, no findings emitted."""
     findings = _run(active_path=None)
     assert findings == []
+
+
+def test_rate_limit_records_skipped_missing_endpoint_trace() -> None:
+    recorder = TraceRecorder()
+
+    findings = _run(active_path=None, trace_recorder=recorder)
+
+    assert findings == []
+    assert any(event["status"] == "skipped" for event in recorder.to_list())
 
 
 def test_find_active_path_skips_generic_auth_catchall() -> None:
@@ -207,6 +246,50 @@ def test_rate_limited_with_retry_after_no_finding():
                  ] * 5 + [(429, {"retry-after": "60"}, '{"error": "rate limited"}')]
     findings = _run(burst_responses=responses)
     assert findings == []
+
+
+def test_rate_limit_records_passed_burst_trace() -> None:
+    recorder = TraceRecorder()
+
+    findings = _run(
+        burst_responses=[
+            (401, {}, '{"error":"invalid credentials"}'),
+            (401, {}, '{"error":"invalid credentials"}'),
+            (401, {}, '{"error":"invalid credentials"}'),
+            (401, {}, '{"error":"invalid credentials"}'),
+            (401, {}, '{"error":"invalid credentials"}'),
+            (429, {"retry-after": "60"}, '{"error":"rate limited"}'),
+        ],
+        trace_recorder=recorder,
+    )
+
+    events = recorder.to_list()
+    assert findings == []
+    assert events[0]["status"] == "passed"
+    assert events[0]["recommendation"] is None
+    assert events[0]["observed_behavior"] == "Received HTTP 429 with Retry-After on attempt 6."
+
+
+def test_rate_limit_waits_between_active_probes(monkeypatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr("vibe_iterator.scanners.rate_limit_check.time.sleep", waits.append)
+
+    _run(
+        burst_responses=[(429, {"retry-after": "60"}, '{"error":"rate limited"}')],
+        between_active_probes_ms=250,
+    )
+    assert waits == []
+
+    waits.clear()
+    _run(
+        burst_responses=[
+            (401, {}, '{"error":"invalid credentials"}'),
+            (401, {}, '{"error":"invalid credentials"}'),
+            (429, {"retry-after": "60"}, '{"error":"rate limited"}'),
+        ],
+        between_active_probes_ms=250,
+    )
+    assert waits == [0.25, 0.25]
 
 
 def test_rate_limited_missing_retry_after_finding_c():
