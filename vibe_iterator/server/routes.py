@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _API_INTELLIGENCE_MODES = {"auto", "safe", "aggressive", "off"}
+_SCAN_TIMING_MODES = {"fast", "balanced", "thorough", "custom"}
 
 # --------------------------------------------------------------------------- #
 # Static scanner metadata — avoids importing all scanner modules per request  #
@@ -264,6 +265,7 @@ class StartScanRequest(BaseModel):
     stage: str
     scanner_overrides: list[str] | None = None
     api_intelligence_mode: str | None = None
+    scan_timing_profile: str | None = None
 
 
 class MarkItem(BaseModel):
@@ -331,6 +333,36 @@ def _scanner_availability(scanner_name: str, config: Any) -> dict:
     }
 
 
+def _apply_scan_timing_profile(config: Any, profile: str) -> None:
+    from vibe_iterator.config import _SCAN_TIMING_PROFILES
+
+    config.scan_timing.profile = profile
+    if profile not in _SCAN_TIMING_PROFILES:
+        return
+
+    resolved = _SCAN_TIMING_PROFILES[profile]
+    config.scan_timing.page_load_wait_seconds = resolved.page_load_wait_seconds
+    config.scan_timing.between_pages_seconds = resolved.between_pages_seconds
+    config.scan_timing.between_scanners_seconds = resolved.between_scanners_seconds
+    config.scan_timing.between_active_probes_ms = resolved.between_active_probes_ms
+    config.scan_timing.request_timeout_seconds = resolved.request_timeout_seconds
+    config.scan_timing.capture_network_idle_seconds = resolved.capture_network_idle_seconds
+
+
+def _scan_timing_config(config: Any) -> dict[str, Any]:
+    timing = config.scan_timing
+    return {
+        "profile": timing.profile,
+        "page_load_wait_seconds": timing.page_load_wait_seconds,
+        "between_pages_seconds": timing.between_pages_seconds,
+        "between_scanners_seconds": timing.between_scanners_seconds,
+        "between_active_probes_ms": timing.between_active_probes_ms,
+        "request_timeout_seconds": timing.request_timeout_seconds,
+        "capture_network_idle_seconds": timing.capture_network_idle_seconds,
+        "profiles": ["fast", "balanced", "thorough", "custom"],
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Routes                                                                       #
 # --------------------------------------------------------------------------- #
@@ -376,6 +408,15 @@ async def start_scan(body: StartScanRequest, request: Request) -> dict:
                 detail=f"Invalid api_intelligence_mode: '{body.api_intelligence_mode}'. Valid modes: {valid}.",
             )
         config.api_intelligence.mode = body.api_intelligence_mode
+
+    if body.scan_timing_profile is not None:
+        if body.scan_timing_profile not in _SCAN_TIMING_MODES:
+            valid = ", ".join(sorted(_SCAN_TIMING_MODES))
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid scan_timing_profile: '{body.scan_timing_profile}'. Valid profiles: {valid}.",
+            )
+        _apply_scan_timing_profile(config, body.scan_timing_profile)
 
     loop = asyncio.get_event_loop()
     scan_id = str(uuid.uuid4())
@@ -524,6 +565,7 @@ async def get_config(request: Request) -> dict:
         "second_account_configured": config.second_account_configured,
         "port": config.port,
         "stages": stages_info,
+        "scan_timing": _scan_timing_config(config),
     }
 
 
