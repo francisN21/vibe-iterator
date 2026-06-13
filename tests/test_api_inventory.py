@@ -19,6 +19,7 @@ from vibe_iterator.api_inventory import (
     parameter_to_dict,
     resolve_mode,
 )
+from vibe_iterator.evidence.trace import TraceRecorder
 
 
 def _req(
@@ -423,6 +424,44 @@ def test_aggressive_expansion_adds_confirmed_local_candidate(monkeypatch) -> Non
     assert login.confidence == "confirmed"
     assert login.sources == ["probe:POST http://localhost:3000/api/auth/login"]
     assert login.response_auth_required_hint is True
+
+
+def test_aggressive_expansion_traces_accepted_and_rejected_candidates(monkeypatch) -> None:
+    recorder = TraceRecorder()
+
+    def _fake_probe(url, method, origin, timeout):
+        if url == "http://localhost:3000/api/auth/login" and method == "POST":
+            return (401, {"content-type": "application/json"})
+        if url == "http://localhost:3000/api/settings":
+            return (404, {"content-type": "application/json"})
+        return None
+
+    monkeypatch.setattr(api_inventory, "_probe_endpoint", _fake_probe)
+    inv = ApiInventory(
+        generated_at="2026-06-06T00:00:00Z",
+        mode="auto",
+        resolved_mode="aggressive",
+        target="http://localhost:3000",
+        endpoints=[],
+        summary={"endpoints": 0},
+    )
+
+    api_inventory.expand_aggressive_inventory(
+        inv,
+        ApiIntelligenceConfig(max_route_candidates=8),
+        trace_recorder=recorder,
+    )
+
+    events = recorder.to_list()
+    assert any(event["scanner"] == "api_intelligence" for event in events)
+    assert any(
+        event["status"] == "passed" and "accepted" in event["verdict_reason"].lower()
+        for event in events
+    )
+    assert any(
+        event["status"] == "skipped" and "HTTP 404" in event["observed_behavior"]
+        for event in events
+    )
 
 
 def test_aggressive_expansion_honors_route_and_method_caps(monkeypatch) -> None:

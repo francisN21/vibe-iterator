@@ -265,6 +265,17 @@ class ScanRunner:
             timing_profile=_scan_timing_profile(self.config),
         )
         trace_recorder = TraceRecorder()
+        last_trace_emit_count = 0
+
+        def _sync_trace_events() -> None:
+            nonlocal last_trace_emit_count
+
+            trace_events = trace_recorder.to_list()
+            for event in trace_events[last_trace_emit_count:]:
+                self._emit("trace_event", event)
+            last_trace_emit_count = len(trace_events)
+            self._result.trace_events = trace_events
+            self._result.trace_summary = trace_recorder.summary()
 
         self._emit("scan_started", {
             "stage": stage,
@@ -333,6 +344,7 @@ class ScanRunner:
                 network,
                 self.config.target,
                 self.config.api_intelligence,
+                trace_recorder=trace_recorder,
             )
             self._result.discovered_surface = DiscoveryResult(
                 pages=[p["url"] for p in self._result.pages_crawled],
@@ -343,6 +355,7 @@ class ScanRunner:
                 discovered_at=api_inventory.generated_at,
                 api_inventory=api_inventory,
             )
+            _sync_trace_events()
 
             # ---------------------------------------------------------------- #
             # 5. Load scanner instances                                        #
@@ -364,18 +377,6 @@ class ScanRunner:
             # ---------------------------------------------------------------- #
             # 6. Run each scanner                                              #
             # ---------------------------------------------------------------- #
-            last_trace_emit_count = 0
-
-            def _sync_trace_events() -> None:
-                nonlocal last_trace_emit_count
-
-                trace_events = trace_recorder.to_list()
-                for event in trace_events[last_trace_emit_count:]:
-                    self._emit("trace_event", event)
-                last_trace_emit_count = len(trace_events)
-                self._result.trace_events = trace_events
-                self._result.trace_summary = trace_recorder.summary()
-
             for idx, scanner in enumerate(scanners):
                 if self._cancel_requested:
                     self._emit("scan_cancelled", {

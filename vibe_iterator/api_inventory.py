@@ -13,6 +13,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from vibe_iterator.evidence.trace import TraceAction, TraceRecorder, TraceStatus
+
 _MODES = {"auto", "safe", "aggressive", "off"}
 _ID_SEGMENT_RE = re.compile(
     r"^(?:\d+|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{16,})$"
@@ -248,8 +250,14 @@ def build_inventory_from_network(
     )
 
 
-def build_api_inventory(network: Any, target: str, config: ApiIntelligenceConfig) -> ApiInventory:
+def build_api_inventory(
+    network: Any,
+    target: str,
+    config: ApiIntelligenceConfig,
+    trace_recorder: TraceRecorder | None = None,
+) -> ApiInventory:
     resolved = resolve_mode(target, config)
+    _record_mode_resolution(trace_recorder, target, config.mode, resolved)
     inventory = build_inventory_from_network(
         network,
         target=target,
@@ -257,10 +265,14 @@ def build_api_inventory(network: Any, target: str, config: ApiIntelligenceConfig
         resolved_mode=resolved,
     )
     inventory = infer_hidden_parameters(inventory, config.max_hidden_params_per_endpoint)
-    return expand_aggressive_inventory(inventory, config)
+    return expand_aggressive_inventory(inventory, config, trace_recorder=trace_recorder)
 
 
-def expand_aggressive_inventory(inventory: ApiInventory, config: ApiIntelligenceConfig) -> ApiInventory:
+def expand_aggressive_inventory(
+    inventory: ApiInventory,
+    config: ApiIntelligenceConfig,
+    trace_recorder: TraceRecorder | None = None,
+) -> ApiInventory:
     if inventory.resolved_mode != "aggressive":
         return inventory
 
@@ -284,10 +296,30 @@ def expand_aggressive_inventory(inventory: ApiInventory, config: ApiIntelligence
             probe_timeout = min(float(config.request_timeout_seconds), remaining_seconds)
             probe_result = _probe_endpoint(url, method, origin, probe_timeout)
             if probe_result is None:
+                _record_inventory_probe(
+                    trace_recorder,
+                    route,
+                    method,
+                    url,
+                    TraceStatus.INCONCLUSIVE,
+                    "No response was received before timeout.",
+                    "The candidate was not added to inventory.",
+                    None,
+                )
                 continue
 
             status, headers = probe_result
             if status in {404, 405, 501}:
+                _record_inventory_probe(
+                    trace_recorder,
+                    route,
+                    method,
+                    url,
+                    TraceStatus.SKIPPED,
+                    f"Received HTTP {status}.",
+                    "The candidate was rejected because the route or method was not available.",
+                    status,
+                )
                 continue
 
             endpoint = endpoint_from_probe(url, route, method, status, headers)
@@ -296,6 +328,16 @@ def expand_aggressive_inventory(inventory: ApiInventory, config: ApiIntelligence
                 endpoints_by_key[key] = merge_endpoints(endpoints_by_key[key], endpoint)
             else:
                 endpoints_by_key[key] = endpoint
+            _record_inventory_probe(
+                trace_recorder,
+                route,
+                method,
+                url,
+                TraceStatus.PASSED,
+                f"Received HTTP {status} with content type {headers.get('content-type', '')}.",
+                "The candidate produced endpoint evidence and was accepted into inventory.",
+                status,
+            )
 
     endpoints = sorted(endpoints_by_key.values(), key=lambda endpoint: (endpoint.normalized_path, endpoint.method))
     return replace(
@@ -303,6 +345,66 @@ def expand_aggressive_inventory(inventory: ApiInventory, config: ApiIntelligence
         endpoints=endpoints,
         summary=_inventory_summary(endpoints),
         warnings=aggressive_warnings(inventory.resolved_mode),
+    )
+
+
+def _record_mode_resolution(
+    trace_recorder: TraceRecorder | None,
+    target: str,
+    configured_mode: str,
+    resolved_mode: str,
+) -> None:
+    if trace_recorder is None:
+        return
+
+    trace_recorder.record(
+        scanner="api_intelligence",
+        check_name="API Intelligence mode resolution",
+        check_family="API Inventory",
+        target=target,
+        status=TraceStatus.PASSED if resolved_mode != "off" else TraceStatus.SKIPPED,
+        security_expectation="API discovery mode should match target risk and user configuration.",
+        common_exploit="API attack surface discovery",
+        observed_behavior=f"Configured mode {configured_mode} resolved to {resolved_mode}.",
+        verdict_reason=(
+            "Public targets use safer discovery while local/private targets may use aggressive discovery."
+            if resolved_mode != "off"
+            else "API Intelligence was disabled by configuration."
+        ),
+        metadata={"configured_mode": configured_mode, "resolved_mode": resolved_mode},
+    )
+
+
+def _record_inventory_probe(
+    trace_recorder: TraceRecorder | None,
+    route: str,
+    method: str,
+    url: str,
+    status: TraceStatus,
+    observed_behavior: str,
+    verdict_reason: str,
+    response_status: int | None,
+) -> None:
+    if trace_recorder is None:
+        return
+
+    action = TraceAction(
+        label="route candidate probe",
+        request={"method": method, "url": url},
+        response={"status": response_status} if response_status is not None else None,
+    )
+    trace_recorder.record(
+        scanner="api_intelligence",
+        check_name="Aggressive route candidate probe",
+        check_family="API Inventory",
+        target=f"{method} {route}",
+        target_url=url,
+        status=status,
+        security_expectation="Only real endpoints should be fed into active scanners.",
+        common_exploit="Route brute-force API surface discovery",
+        actions=[action],
+        observed_behavior=observed_behavior,
+        verdict_reason=verdict_reason,
     )
 
 

@@ -74,3 +74,43 @@ async def test_normal_scan_injects_api_inventory_into_scanner_and_result() -> No
     assert api_inventory.endpoints[0].normalized_path == "/api/projects/{id}"
     assert result.discovered_surface is not None
     assert result.discovered_surface.api_inventory is api_inventory
+    assert any(event["scanner"] == "api_intelligence" for event in result.trace_events)
+    assert result.trace_summary["passed"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_api_inventory_trace_survives_when_no_scanner_runs() -> None:
+    cfg = _make_config()
+    cfg.scanners_for_stage.return_value = ["missing_scanner"]
+    runner = ScanRunner(cfg, on_event=lambda event: None, scan_id="inventory-no-scanner-test")
+
+    network = MagicMock()
+    network.get_requests.return_value = [
+        NetworkRequest(
+            request_id="request-1",
+            method="GET",
+            url="http://localhost:3000/api/projects",
+            headers={},
+            post_data=None,
+            timestamp=1.0,
+            status_code=200,
+            response_headers={"Content-Type": "application/json"},
+        )
+    ]
+    network.summary.return_value = {"total": 1, "GET": 1, "POST": 0, "PUT": 0, "DELETE": 0, "PATCH": 0}
+
+    pages = [SimpleNamespace(url="http://localhost:3000/", status_code=200)]
+
+    with patch("vibe_iterator.engine.runner._load_scanner", side_effect=ImportError("missing")), \
+            patch("vibe_iterator.engine.runner.browser_mod.launch", return_value=MagicMock()), \
+            patch("vibe_iterator.crawler.auth.login"), \
+            patch("vibe_iterator.crawler.navigator.crawl_pages", return_value=pages), \
+            patch("vibe_iterator.engine.runner.NetworkListener", return_value=network), \
+            patch("vibe_iterator.listeners.console.ConsoleListener"), \
+            patch("vibe_iterator.listeners.storage.StorageListener"):
+        result = await runner.run("dev")
+
+    assert result.status == "completed"
+    assert result.scanner_results == []
+    assert any(event["scanner"] == "api_intelligence" for event in result.trace_events)
+    assert result.trace_summary["passed"] >= 1
