@@ -287,6 +287,27 @@ def test_redact_value_reredacts_dataclass_fields() -> None:
     }
 
 
+def test_redact_value_reredacts_slotted_dataclass_fields() -> None:
+    @dataclass(slots=True)
+    class Payload:
+        password: str
+        callback_url: str
+
+    row = redact_value(
+        Payload(
+            password="secret",
+            callback_url="https://app.example.test/callback?token=url-secret&state=ok",
+        )
+    )
+
+    assert row == {
+        "password": "[REDACTED]",
+        "callback_url": (
+            "https://app.example.test/callback?token=%5BREDACTED%5D&state=ok"
+        ),
+    }
+
+
 def test_redact_value_uses_deterministic_unknown_dict_keys() -> None:
     class CustomKey:
         pass
@@ -313,6 +334,32 @@ def test_redact_value_covers_common_supabase_key_names() -> None:
         "supabase_key": "[REDACTED]",
         "url": "https://app.example.test/?supabaseAnonKey=%5BREDACTED%5D&view=full",
         "text": "supabase_key=[REDACTED].",
+    }
+
+
+def test_redact_value_covers_supabase_service_role_key_names() -> None:
+    value = {
+        "serviceRoleKey": "service-role-secret",
+        "supabaseServiceRoleKey": "service-role-secret",
+        "service_role_key": "service-role-secret",
+        "SUPABASE_SERVICE_ROLE_KEY": "service-role-secret",
+        "url": (
+            "https://app.example.test/?serviceRoleKey=service-role-secret"
+            "&supabaseServiceRoleKey=service-role-secret&view=full"
+        ),
+        "text": "service_role_key=service-role-secret.",
+    }
+
+    assert redact_value(value) == {
+        "serviceRoleKey": "[REDACTED]",
+        "supabaseServiceRoleKey": "[REDACTED]",
+        "service_role_key": "[REDACTED]",
+        "SUPABASE_SERVICE_ROLE_KEY": "[REDACTED]",
+        "url": (
+            "https://app.example.test/?serviceRoleKey=%5BREDACTED%5D"
+            "&supabaseServiceRoleKey=%5BREDACTED%5D&view=full"
+        ),
+        "text": "service_role_key=[REDACTED].",
     }
 
 

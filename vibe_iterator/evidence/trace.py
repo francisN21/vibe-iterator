@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import UTC, datetime
 from enum import Enum
 from os import PathLike, fspath
@@ -29,11 +29,15 @@ _SENSITIVE_KEY_PARTS = (
     "secret",
     "session",
     "anon_key",
+    "servicerolekey",
+    "service_role_key",
     "service_key",
     "supabaseanonkey",
+    "supabaseservicerolekey",
     "supabase_anon_key",
     "supabasekey",
     "supabase_key",
+    "supabase_service_role_key",
     "supabase_service_key",
     "token",
 )
@@ -255,7 +259,7 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, (list, tuple, set)):
         return [_json_safe(item) for item in value]
     if is_dataclass(value) and not isinstance(value, type):
-        return _json_safe(value.__dict__)
+        return _json_safe(asdict(value))
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, PathLike):
