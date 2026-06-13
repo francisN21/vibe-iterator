@@ -15,6 +15,7 @@ from vibe_iterator.api_inventory import build_api_inventory
 from vibe_iterator.config import Config, ScanTimingConfig
 from vibe_iterator.crawler import browser as browser_mod
 from vibe_iterator.engine.discover_runner import DiscoveryResult, run_discovery
+from vibe_iterator.evidence.trace import TraceRecorder
 from vibe_iterator.listeners.network import NetworkListener
 from vibe_iterator.scanners.base import Finding, ScanEvent
 
@@ -237,6 +238,7 @@ class ScanRunner:
             trace_summary=_empty_trace_summary(),
             timing_profile=_scan_timing_profile(self.config),
         )
+        trace_recorder = TraceRecorder()
 
         self._emit("scan_started", {
             "stage": stage,
@@ -327,11 +329,13 @@ class ScanRunner:
                 "console": console,
                 "storage": storage,
                 "api_inventory": api_inventory,
+                "trace_recorder": trace_recorder,
             }
 
             # ---------------------------------------------------------------- #
             # 6. Run each scanner                                              #
             # ---------------------------------------------------------------- #
+            last_trace_emit_count = 0
             for idx, scanner in enumerate(scanners):
                 if self._cancel_requested:
                     self._emit("scan_cancelled", {
@@ -430,6 +434,13 @@ class ScanRunner:
                         "category": f.category,
                         "page": f.page,
                     })
+
+                trace_events = trace_recorder.to_list()
+                for event in trace_events[last_trace_emit_count:]:
+                    self._emit("trace_event", event)
+                last_trace_emit_count = len(trace_events)
+                self._result.trace_events = trace_events
+                self._result.trace_summary = trace_recorder.summary()
 
                 outcome = "passed" if not findings else "findings"
                 self._emit("scanner_completed", {

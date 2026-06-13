@@ -2,9 +2,35 @@
 
 from __future__ import annotations
 
-from vibe_iterator.engine.runner import ScanResult
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from vibe_iterator.api_inventory import ApiIntelligenceConfig
+from vibe_iterator.engine.runner import ScanResult, ScanRunner
 from vibe_iterator.evidence.trace import TraceRecorder, TraceStatus
 from vibe_iterator.history import serialize_result
+
+
+class _FakeSession:
+    def quit(self) -> None:
+        pass
+
+
+def _make_runner_config(scanners: list[str]) -> MagicMock:
+    config = MagicMock()
+    config.target = "http://localhost:3000"
+    config.test_email = "test@example.com"
+    config.test_password = "password"
+    config.second_account_configured = False
+    config.stack.backend = "supabase"
+    config.stack.detection_source = "manually-configured"
+    config.pages = ["/"]
+    config.scanner_timeout_seconds = 60
+    config.scanners_for_stage.return_value = scanners
+    config.api_intelligence = ApiIntelligenceConfig(mode="safe")
+    return config
 
 
 def test_scan_result_serializes_trace_events_summary_and_timing_profile() -> None:
@@ -69,3 +95,63 @@ def test_scan_result_serializes_trace_events_summary_and_timing_profile() -> Non
         "error": 0,
     }
     assert serialized["timing_profile"] == timing_profile
+
+
+@pytest.mark.asyncio
+async def test_runner_exposes_trace_recorder_to_scanners() -> None:
+    class TraceAwareScanner:
+        name = "trace_aware"
+        category = "Trace"
+        requires_stack = ["any"]
+        requires_second_account = False
+
+        def run(self, session, listeners, config):
+            listeners["trace_recorder"].record(
+                scanner=self.name,
+                check_name="fixture check",
+                check_family="test",
+                target="fixture target",
+                target_url=config.target,
+                status=TraceStatus.PASSED,
+                security_expectation="The runner exposes trace recording to scanners.",
+                common_exploit="Missing trace context hides scanner proof steps.",
+                observed_behavior="Scanner received and wrote to the trace recorder.",
+                verdict_reason="Recorder was available in the listeners dictionary.",
+            )
+            return []
+
+    events = []
+    config = _make_runner_config(["trace_aware"])
+    runner = ScanRunner(config, on_event=events.append, scan_id="trace-runner-test")
+    scanner = TraceAwareScanner()
+    session = _FakeSession()
+    api_inventory = SimpleNamespace(endpoints=[], generated_at="2026-01-01T00:00:00+00:00")
+
+    with patch("vibe_iterator.engine.runner._load_scanner", return_value=scanner), \
+            patch("vibe_iterator.crawler.browser.launch", return_value=session), \
+            patch("vibe_iterator.crawler.auth.login"), \
+            patch("vibe_iterator.crawler.navigator.crawl_pages", return_value=[]), \
+            patch("vibe_iterator.listeners.network.NetworkListener.attach"), \
+            patch("vibe_iterator.listeners.console.ConsoleListener.attach"), \
+            patch("vibe_iterator.listeners.network.NetworkListener.summary", return_value={"total": 0}), \
+            patch("vibe_iterator.listeners.network.NetworkListener.detach"), \
+            patch("vibe_iterator.listeners.console.ConsoleListener.detach"), \
+            patch("vibe_iterator.engine.runner.build_api_inventory", return_value=api_inventory):
+        result = await runner.run("dev")
+
+    trace_events = result.trace_events
+    assert len(trace_events) == 1
+    assert trace_events[0]["scanner"] == "trace_aware"
+    assert trace_events[0]["status"] == "passed"
+    assert result.trace_summary == {
+        "total": 1,
+        "failed": 0,
+        "passed": 1,
+        "skipped": 0,
+        "inconclusive": 0,
+        "error": 0,
+    }
+
+    emitted_trace_events = [event for event in events if event.type == "trace_event"]
+    assert len(emitted_trace_events) == 1
+    assert emitted_trace_events[0].data == trace_events[0]
