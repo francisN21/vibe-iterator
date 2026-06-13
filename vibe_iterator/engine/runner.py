@@ -7,12 +7,12 @@ import importlib
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
 
 from vibe_iterator.api_inventory import build_api_inventory
-from vibe_iterator.config import Config
+from vibe_iterator.config import Config, ScanTimingConfig
 from vibe_iterator.crawler import browser as browser_mod
 from vibe_iterator.engine.discover_runner import DiscoveryResult, run_discovery
 from vibe_iterator.listeners.network import NetworkListener
@@ -86,6 +86,9 @@ class ScanResult:
     second_account_used: bool
     scanner_overrides_applied: list[str] | None
     discovered_surface: DiscoveryResult | None = None
+    trace_events: list[dict[str, Any]] = field(default_factory=list)
+    trace_summary: dict[str, int] = field(default_factory=dict)
+    timing_profile: dict[str, Any] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- #
@@ -230,6 +233,9 @@ class ScanRunner:
             stack_detection_source=self.config.stack.detection_source,
             second_account_used=False,
             scanner_overrides_applied=self.scanner_overrides,
+            trace_events=[],
+            trace_summary=_empty_trace_summary(),
+            timing_profile=_scan_timing_profile(self.config),
         )
 
         self._emit("scan_started", {
@@ -508,6 +514,9 @@ class ScanRunner:
             second_account_used=False,
             scanner_overrides_applied=None,
             discovered_surface=None,
+            trace_events=[],
+            trace_summary=_empty_trace_summary(),
+            timing_profile=_scan_timing_profile(self.config),
         )
 
         self._emit("scan_started", {
@@ -605,6 +614,24 @@ def _severity_counts(findings: list[Finding]) -> dict[str, int]:
     for f in findings:
         counts[f.severity.value] = counts.get(f.severity.value, 0) + 1
     return counts
+
+
+def _empty_trace_summary() -> dict[str, int]:
+    return {
+        "total": 0,
+        "failed": 0,
+        "passed": 0,
+        "skipped": 0,
+        "inconclusive": 0,
+        "error": 0,
+    }
+
+
+def _scan_timing_profile(config: Any) -> dict[str, Any]:
+    scan_timing = getattr(config, "scan_timing", None)
+    if not isinstance(scan_timing, ScanTimingConfig):
+        scan_timing = ScanTimingConfig()
+    return asdict(scan_timing)
 
 
 def _mask(email: str) -> str:

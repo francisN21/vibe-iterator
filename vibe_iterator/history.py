@@ -75,6 +75,9 @@ def serialize_result(result: ScanResult) -> dict:
         "stack_detection_source": result.stack_detection_source,
         "second_account_used": result.second_account_used,
         "scanner_overrides_applied": result.scanner_overrides_applied,
+        "trace_events": getattr(result, "trace_events", []),
+        "trace_summary": getattr(result, "trace_summary", {}),
+        "timing_profile": getattr(result, "timing_profile", {}),
         "discovered_surface": {
             "pages": result.discovered_surface.pages,
             "api_endpoints": result.discovered_surface.api_endpoints,
