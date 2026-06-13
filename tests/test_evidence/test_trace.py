@@ -233,6 +233,18 @@ def test_scan_trace_event_redacts_text_fields() -> None:
     assert row["recommendation"] == "Rotate supabase_anon_key=[REDACTED]."
 
 
+def test_trace_action_redacts_label_and_note_text() -> None:
+    action = TraceAction(
+        label="Replay code=oauth-secret for runner@example.com",
+        note="Observed supabase_service_key=service-secret and token=raw-token.",
+    )
+
+    row = action.to_dict()
+
+    assert row["label"] == "Replay code=[REDACTED] for r***@example.com"
+    assert row["note"] == "Observed supabase_service_key=[REDACTED] and token=[REDACTED]."
+
+
 def test_trace_recorder_summary_counts_statuses() -> None:
     recorder = TraceRecorder()
 

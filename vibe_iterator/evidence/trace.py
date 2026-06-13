@@ -57,11 +57,11 @@ class TraceAction:
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-safe, redacted representation."""
         return {
-            "label": self.label,
+            "label": redact_value(self.label),
             "request": redact_value(_json_safe(self.request)),
             "response": redact_value(_json_safe(self.response)),
             "duration_ms": self.duration_ms,
-            "note": self.note,
+            "note": redact_value(self.note),
         }
 
 
