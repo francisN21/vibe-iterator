@@ -71,6 +71,47 @@ def test_passed_trace_events_do_not_keep_recommendation() -> None:
     assert event.to_dict()["recommendation"] is None
 
 
+def test_scan_trace_event_redacts_target_url_query_and_fragment_secrets() -> None:
+    event = ScanTraceEvent(
+        scanner="auth_check",
+        check_name="OAuth callback",
+        check_family="auth",
+        target="callback",
+        target_url=(
+            "https://app.example.test/callback?next=/home&access_token=query-secret"
+            "#token=fragment-secret&state=keep"
+        ),
+        status=TraceStatus.FAILED,
+        security_expectation="OAuth secrets are not stored in trace URLs.",
+        common_exploit="Replay callback tokens from trace evidence.",
+        observed_behavior="Callback URL included OAuth tokens.",
+        verdict_reason="Sensitive URL parameters were captured.",
+        recommendation="Avoid recording URL token values.",
+    )
+
+    assert event.to_dict()["target_url"] == (
+        "https://app.example.test/callback?next=%2Fhome&access_token=%5BREDACTED%5D"
+        "#token=%5BREDACTED%5D&state=keep"
+    )
+
+
+def test_trace_action_request_url_redacts_sensitive_parameters() -> None:
+    action = TraceAction(
+        label="Fetch profile",
+        request={
+            "url": (
+                "https://api.example.test/rest/v1/profiles?select=id&apikey=service-secret"
+                "#access_token=fragment-secret&view=full"
+            )
+        },
+    )
+
+    assert action.to_dict()["request"]["url"] == (
+        "https://api.example.test/rest/v1/profiles?select=id&apikey=%5BREDACTED%5D"
+        "#access_token=%5BREDACTED%5D&view=full"
+    )
+
+
 def test_trace_recorder_summary_counts_statuses() -> None:
     recorder = TraceRecorder()
 

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from re import Pattern
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 REDACTED = "[REDACTED]"
@@ -22,6 +23,7 @@ _SENSITIVE_KEY_PARTS = (
     "password",
     "passwd",
     "secret",
+    "session",
     "token",
 )
 
@@ -88,7 +90,7 @@ class ScanTraceEvent:
             "check_name": self.check_name,
             "check_family": self.check_family,
             "target": self.target,
-            "target_url": self.target_url,
+            "target_url": redact_value(self.target_url),
             "status": status.value,
             "security_expectation": self.security_expectation,
             "common_exploit": self.common_exploit,
@@ -151,7 +153,7 @@ def redact_value(value: Any, key: str | None = None) -> Any:
     if isinstance(value, str):
         if _JWT_RE.match(value):
             return REDACTED
-        return _mask_emails(value, _EMAIL_RE)
+        return _mask_emails(_sanitize_url(value), _EMAIL_RE)
 
     return value
 
@@ -171,6 +173,38 @@ def _is_sensitive_key(key: str | None) -> bool:
 
 def _mask_emails(value: str, email_re: Pattern[str]) -> str:
     return email_re.sub(lambda match: f"{match.group(1)}***{match.group(3)}", value)
+
+
+def _sanitize_url(value: str) -> str:
+    parsed = urlsplit(value)
+    if not parsed.query and not parsed.fragment:
+        return value
+
+    query = _sanitize_url_params(parsed.query)
+    fragment = _sanitize_url_fragment(parsed.fragment)
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, fragment))
+
+
+def _sanitize_url_fragment(fragment: str) -> str:
+    if "=" not in fragment:
+        return fragment
+
+    if "?" in fragment:
+        prefix, params = fragment.split("?", 1)
+        return f"{prefix}?{_sanitize_url_params(params)}"
+
+    return _sanitize_url_params(fragment)
+
+
+def _sanitize_url_params(params: str) -> str:
+    if not params:
+        return params
+
+    redacted_pairs = [
+        (name, REDACTED if _is_sensitive_key(name) else value)
+        for name, value in parse_qsl(params, keep_blank_values=True)
+    ]
+    return urlencode(redacted_pairs)
 
 
 def _json_safe(value: Any) -> Any:
