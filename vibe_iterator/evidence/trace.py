@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field, is_dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from os import PathLike, fspath
 from re import Pattern
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -15,6 +16,7 @@ REDACTED = "[REDACTED]"
 
 _EMAIL_RE = re.compile(r"\b([A-Za-z0-9._%+-])([A-Za-z0-9._%+-]*)(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
 _JWT_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+_LOOSE_PARAM_RE = re.compile(r"([?&#])([^=&#]+)=([^&#]*)")
 _SENSITIVE_KEY_PARTS = (
     "authorization",
     "cookie",
@@ -183,7 +185,7 @@ def _sanitize_url(value: str) -> str:
     try:
         parsed = urlsplit(value)
     except ValueError:
-        return value
+        return _sanitize_loose_url_params(value)
 
     if not parsed.query and not parsed.fragment:
         return value
@@ -215,6 +217,17 @@ def _sanitize_url_params(params: str) -> str:
     return urlencode(redacted_pairs)
 
 
+def _sanitize_loose_url_params(value: str) -> str:
+    return _LOOSE_PARAM_RE.sub(
+        lambda match: (
+            f"{match.group(1)}{match.group(2)}={REDACTED}"
+            if _is_sensitive_key(match.group(2))
+            else match.group(0)
+        ),
+        value,
+    )
+
+
 def _json_safe(value: Any) -> Any:
     if isinstance(value, Enum):
         return value.value
@@ -228,4 +241,6 @@ def _json_safe(value: Any) -> Any:
         return _json_safe(value.__dict__)
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
-    return str(value)
+    if isinstance(value, PathLike):
+        return fspath(value)
+    return f"{value.__class__.__module__}.{value.__class__.__qualname__}"

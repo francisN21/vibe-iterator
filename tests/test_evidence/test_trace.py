@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from vibe_iterator.evidence import redact_value as package_redact_value
 from vibe_iterator.evidence.trace import (
     ScanTraceEvent,
     TraceAction,
@@ -123,6 +124,18 @@ def test_malformed_url_like_strings_do_not_raise_during_redaction() -> None:
     assert action.to_dict()["request"]["url"] == malformed
 
 
+def test_malformed_url_like_strings_redact_sensitive_params() -> None:
+    malformed = "http://[::1?access_token=secret&state=ok#code=oauth-secret"
+    action = TraceAction(label="Capture malformed URL", request={"url": malformed})
+
+    assert redact_value(malformed) == (
+        "http://[::1?access_token=[REDACTED]&state=ok#code=[REDACTED]"
+    )
+    assert action.to_dict()["request"]["url"] == (
+        "http://[::1?access_token=[REDACTED]&state=ok#code=[REDACTED]"
+    )
+
+
 def test_trace_action_serializes_unknown_objects_to_json_safe_values() -> None:
     action = TraceAction(label="Capture path", request={"path": Path("x")})
 
@@ -130,6 +143,26 @@ def test_trace_action_serializes_unknown_objects_to_json_safe_values() -> None:
 
     assert row["request"]["path"] == "x"
     assert json.loads(json.dumps(row))["request"]["path"] == "x"
+
+
+def test_trace_action_serializes_plain_objects_deterministically() -> None:
+    class CustomProbe:
+        pass
+
+    action = TraceAction(label="Capture object", request={"object": CustomProbe()})
+
+    row = action.to_dict()
+
+    assert row["request"]["object"] == (
+        "tests.test_evidence.test_trace."
+        "test_trace_action_serializes_plain_objects_deterministically.<locals>.CustomProbe"
+    )
+    assert " object at 0x" not in row["request"]["object"]
+    assert json.loads(json.dumps(row))["request"]["object"] == row["request"]["object"]
+
+
+def test_evidence_package_exports_redact_value() -> None:
+    assert package_redact_value({"password": "secret"}) == {"password": "[REDACTED]"}
 
 
 def test_url_redaction_covers_oauth_and_supabase_parameters() -> None:
