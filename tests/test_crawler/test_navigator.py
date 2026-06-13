@@ -60,7 +60,7 @@ def test_crawl_pages_uses_scan_timing_waits(monkeypatch) -> None:
     )
 
     assert result == pages
-    assert waits == [0.11, 0.22, 0.33, 0.11, 0.22, 0.33]
+    assert waits == [0.11, 0.22, 0.33, 0.11, 0.22]
     assert [event["type"] for event in events] == [
         "page_crawl_started",
         "page_crawl_waiting",
@@ -71,7 +71,6 @@ def test_crawl_pages_uses_scan_timing_waits(monkeypatch) -> None:
         "page_crawl_waiting",
         "page_crawl_waiting",
         "page_crawl_completed",
-        "page_crawl_waiting",
     ]
     assert events[1]["data"] == {
         "url": "http://localhost:3000/",
@@ -89,3 +88,33 @@ def test_crawl_pages_uses_scan_timing_waits(monkeypatch) -> None:
         "reason": "between_pages",
     }
     network_listener.process_raw_logs.assert_any_call([{"message": "late"}])
+
+
+def test_crawl_pages_uses_default_scan_timing_for_magicmock_config(monkeypatch) -> None:
+    driver = MagicMock()
+    session = SimpleNamespace(driver=driver)
+    config = MagicMock()
+    config.target = "http://localhost:3000"
+    config.pages = ["/"]
+    network_listener = MagicMock()
+    waits: list[float] = []
+
+    monkeypatch.setattr(
+        navigator,
+        "_visit",
+        lambda _driver, url, *, network_listener=None: navigator.PageMetadata(
+            url=url,
+            status_code=200,
+            title="Home",
+            load_time_ms=10.0,
+        ),
+    )
+    monkeypatch.setattr(navigator.time, "sleep", waits.append)
+    monkeypatch.setattr(navigator, "_drain_performance_log", lambda _driver: [])
+
+    navigator.crawl_pages(session, config, network_listener=network_listener)
+
+    assert waits == [
+        ScanTimingConfig().page_load_wait_seconds,
+        ScanTimingConfig().capture_network_idle_seconds,
+    ]

@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
+from numbers import Real
 from typing import TYPE_CHECKING, Any
 
 from selenium.common.exceptions import WebDriverException
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _PAGE_LOAD_TIMEOUT = 20  # seconds
-_SETTLE_DELAY = 0.5      # seconds after load to let async requests fire
 
 
 @dataclass
@@ -61,7 +61,8 @@ def crawl_pages(
     driver.set_page_load_timeout(_PAGE_LOAD_TIMEOUT)
     timing = _scan_timing(config)
 
-    for path in config.pages:
+    pages = list(config.pages)
+    for index, path in enumerate(pages):
         url = _build_url(config.target, path)
         _emit_progress(on_progress, "page_crawl_started", {"url": url})
         meta = _visit(driver, url, network_listener=network_listener)
@@ -102,12 +103,13 @@ def crawl_pages(
                 "error": meta.error,
             },
         )
-        _wait(
-            timing["between_pages_seconds"],
-            url=url,
-            reason="between_pages",
-            on_progress=on_progress,
-        )
+        if index < len(pages) - 1:
+            _wait(
+                timing["between_pages_seconds"],
+                url=url,
+                reason="between_pages",
+                on_progress=on_progress,
+            )
 
     return results
 
@@ -225,10 +227,9 @@ def _scan_timing(config: Config) -> dict[str, float]:
 
 
 def _safe_seconds(value: Any, fallback: float) -> float:
-    try:
-        seconds = float(value)
-    except (TypeError, ValueError):
+    if isinstance(value, bool) or not isinstance(value, Real):
         return fallback
+    seconds = float(value)
     if seconds < 0:
         return fallback
     return seconds
