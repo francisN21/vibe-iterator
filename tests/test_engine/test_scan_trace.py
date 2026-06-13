@@ -245,7 +245,7 @@ async def test_runner_syncs_trace_events_when_scanner_raises() -> None:
 
 @pytest.mark.asyncio
 async def test_runner_ignores_late_trace_records_after_scanner_timeout() -> None:
-    stale_recorder = None
+    stale_listeners = None
 
     class TimeoutScanner:
         name = "timeout_scanner"
@@ -254,8 +254,8 @@ async def test_runner_ignores_late_trace_records_after_scanner_timeout() -> None
         requires_second_account = False
 
         def run(self, session, listeners, config):
-            nonlocal stale_recorder
-            stale_recorder = listeners["trace_recorder"]
+            nonlocal stale_listeners
+            stale_listeners = listeners
             time.sleep(0.2)
             return []
 
@@ -266,8 +266,8 @@ async def test_runner_ignores_late_trace_records_after_scanner_timeout() -> None
         requires_second_account = False
 
         def run(self, session, listeners, config):
-            assert stale_recorder is not None
-            stale_recorder.record(
+            assert stale_listeners is not None
+            stale_listeners["trace_recorder"].record(
                 scanner="timeout_scanner",
                 check_name="late timeout check",
                 check_family="test",

@@ -400,7 +400,7 @@ class ScanRunner:
                 scanner_start = time.monotonic()
                 findings: list[Finding] = []
                 scoped_trace_recorder = _ScopedTraceRecorder(trace_recorder)
-                listeners["trace_recorder"] = scoped_trace_recorder
+                scanner_listeners = {**listeners, "trace_recorder": scoped_trace_recorder}
 
                 def _finish_scoped_trace() -> None:
                     scoped_trace_recorder.deactivate()
@@ -408,7 +408,7 @@ class ScanRunner:
 
                 try:
                     self._active_task = asyncio.create_task(
-                        asyncio.to_thread(scanner.run, session, listeners, self.config)
+                        asyncio.to_thread(scanner.run, session, scanner_listeners, self.config)
                     )
                     findings = await asyncio.wait_for(
                         self._active_task,
