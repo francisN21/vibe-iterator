@@ -161,6 +161,20 @@ def test_trace_action_serializes_plain_objects_deterministically() -> None:
     assert json.loads(json.dumps(row))["request"]["object"] == row["request"]["object"]
 
 
+def test_redact_value_serializes_plain_objects_deterministically() -> None:
+    class CustomProbe:
+        pass
+
+    row = redact_value({"object": CustomProbe()})
+
+    assert row["object"] == (
+        "tests.test_evidence.test_trace."
+        "test_redact_value_serializes_plain_objects_deterministically.<locals>.CustomProbe"
+    )
+    assert " object at 0x" not in row["object"]
+    assert json.loads(json.dumps(row))["object"] == row["object"]
+
+
 def test_evidence_package_exports_redact_value() -> None:
     assert package_redact_value({"password": "secret"}) == {"password": "[REDACTED]"}
 
@@ -193,6 +207,30 @@ def test_redact_value_masks_supabase_and_csrf_dict_keys() -> None:
         "supabase_anon_key": "[REDACTED]",
         "safe": "visible",
     }
+
+
+def test_scan_trace_event_redacts_text_fields() -> None:
+    event = ScanTraceEvent(
+        scanner="auth_check",
+        check_name="OAuth callback",
+        check_family="auth",
+        target="https://app.example.test/callback?code=oauth-secret&state=ok",
+        status=TraceStatus.FAILED,
+        security_expectation="Do not leak token=secret in logs.",
+        common_exploit="Replay JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature",
+        observed_behavior="Saw runner@example.com in response.",
+        verdict_reason="supabase_service_key=service-secret was visible.",
+        recommendation="Rotate supabase_anon_key=anon-secret.",
+    )
+
+    row = event.to_dict()
+
+    assert row["target"] == "https://app.example.test/callback?code=%5BREDACTED%5D&state=ok"
+    assert row["security_expectation"] == "Do not leak token=[REDACTED] in logs."
+    assert row["common_exploit"] == "Replay JWT [REDACTED]"
+    assert row["observed_behavior"] == "Saw r***@example.com in response."
+    assert row["verdict_reason"] == "supabase_service_key=[REDACTED] was visible."
+    assert row["recommendation"] == "Rotate supabase_anon_key=[REDACTED]."
 
 
 def test_trace_recorder_summary_counts_statuses() -> None:

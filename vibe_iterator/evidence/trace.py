@@ -15,8 +15,8 @@ from uuid import uuid4
 REDACTED = "[REDACTED]"
 
 _EMAIL_RE = re.compile(r"\b([A-Za-z0-9._%+-])([A-Za-z0-9._%+-]*)(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
-_JWT_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
-_LOOSE_PARAM_RE = re.compile(r"([?&#])([^=&#]+)=([^&#]*)")
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
+_LOOSE_PARAM_RE = re.compile(r"(?P<prefix>[?&#]|\b)(?P<name>[A-Za-z0-9_.-]+)=(?P<value>[^&#\s]*)")
 _SENSITIVE_KEY_PARTS = (
     "authorization",
     "cookie",
@@ -95,15 +95,17 @@ class ScanTraceEvent:
             "scanner": self.scanner,
             "check_name": self.check_name,
             "check_family": self.check_family,
-            "target": self.target,
+            "target": redact_value(self.target),
             "target_url": redact_value(self.target_url),
             "status": status.value,
-            "security_expectation": self.security_expectation,
-            "common_exploit": self.common_exploit,
-            "observed_behavior": self.observed_behavior,
-            "verdict_reason": self.verdict_reason,
+            "security_expectation": redact_value(self.security_expectation),
+            "common_exploit": redact_value(self.common_exploit),
+            "observed_behavior": redact_value(self.observed_behavior),
+            "verdict_reason": redact_value(self.verdict_reason),
             "actions": [action.to_dict() for action in self.actions],
-            "recommendation": self.recommendation if status is TraceStatus.FAILED else None,
+            "recommendation": (
+                redact_value(self.recommendation) if status is TraceStatus.FAILED else None
+            ),
             "finding_id": self.finding_id,
             "metadata": redact_value(_json_safe(self.metadata)),
         }
@@ -157,11 +159,9 @@ def redact_value(value: Any, key: str | None = None) -> Any:
         return [redact_value(item) for item in value]
 
     if isinstance(value, str):
-        if _JWT_RE.match(value):
-            return REDACTED
-        return _mask_emails(_sanitize_url(value), _EMAIL_RE)
+        return _mask_emails(_sanitize_url(_JWT_RE.sub(REDACTED, value)), _EMAIL_RE)
 
-    return value
+    return _json_safe(value)
 
 
 def _coerce_status(status: TraceStatus | str) -> TraceStatus:
@@ -188,7 +188,7 @@ def _sanitize_url(value: str) -> str:
         return _sanitize_loose_url_params(value)
 
     if not parsed.query and not parsed.fragment:
-        return value
+        return _sanitize_loose_url_params(value)
 
     query = _sanitize_url_params(parsed.query)
     fragment = _sanitize_url_fragment(parsed.fragment)
@@ -218,14 +218,14 @@ def _sanitize_url_params(params: str) -> str:
 
 
 def _sanitize_loose_url_params(value: str) -> str:
-    return _LOOSE_PARAM_RE.sub(
-        lambda match: (
-            f"{match.group(1)}{match.group(2)}={REDACTED}"
-            if _is_sensitive_key(match.group(2))
-            else match.group(0)
-        ),
-        value,
-    )
+    return _LOOSE_PARAM_RE.sub(_redact_loose_param, value)
+
+
+def _redact_loose_param(match: re.Match[str]) -> str:
+    if not _is_sensitive_key(match.group("name")):
+        return match.group(0)
+    suffix = match.group("value")[len(match.group("value").rstrip(".,;:!?")):]
+    return f"{match.group('prefix')}{match.group('name')}={REDACTED}{suffix}"
 
 
 def _json_safe(value: Any) -> Any:
