@@ -160,10 +160,11 @@ def redact_value(value: Any, key: str | None = None) -> Any:
         return REDACTED
 
     if isinstance(value, dict):
-        return {
-            _json_safe_key(item_key): redact_value(item_value, _json_safe_key(item_key))
-            for item_key, item_value in value.items()
-        }
+        redacted: dict[str, Any] = {}
+        for item_key, item_value in value.items():
+            safe_key = _redacted_json_key(item_key)
+            redacted[safe_key] = redact_value(item_value, safe_key)
+        return redacted
 
     if isinstance(value, list):
         return [redact_value(item) for item in value]
@@ -274,3 +275,8 @@ def _json_safe_key(key: Any) -> str:
     if safe_key is None or isinstance(safe_key, (int, float, bool)):
         return str(safe_key)
     return f"{safe_key.__class__.__module__}.{safe_key.__class__.__qualname__}"
+
+
+def _redacted_json_key(key: Any) -> str:
+    redacted = redact_value(_json_safe_key(key))
+    return redacted if isinstance(redacted, str) else str(redacted)

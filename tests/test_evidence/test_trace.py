@@ -321,6 +321,18 @@ def test_redact_value_uses_deterministic_unknown_dict_keys() -> None:
     assert " object at 0x" not in next(iter(row))
 
 
+def test_redact_value_redacts_secrets_embedded_in_dict_keys() -> None:
+    row = redact_value({
+        "https://app.example.test/callback?code=oauth-secret&state=ok": "visible",
+        "runner@example.com": "email key",
+    })
+
+    assert row == {
+        "https://app.example.test/callback?code=%5BREDACTED%5D&state=ok": "visible",
+        "r***@example.com": "email key",
+    }
+
+
 def test_redact_value_covers_common_supabase_key_names() -> None:
     value = {
         "supabaseAnonKey": "sb_publishable_secret",
