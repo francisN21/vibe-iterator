@@ -442,6 +442,18 @@ code, pre { font-family: var(--font-mono); }
   line-height: 1.55;
 }
 
+.scan-timing-control {
+  padding-top: 0.5rem;
+  padding-bottom: 0.25rem;
+}
+
+.control-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.55;
+  margin-bottom: 0.75rem;
+}
+
 /* ---- Buttons ---- */
 .btn {
   display: inline-flex;
@@ -1324,6 +1336,110 @@ code, pre { font-family: var(--font-mono); }
 
 .passed-check:last-child { border-bottom: none; }
 .passed-check::before { content: '✓'; color: var(--green); }
+
+/* ---- Scan Trace Sections ---- */
+.results-section.trace-section {
+  margin: 1rem 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgba(19, 19, 31, 0.58);
+  overflow: hidden;
+}
+
+.trace-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: rgba(5, 5, 8, 0.72);
+}
+
+.trace-section-head h2 {
+  color: var(--cyan);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.trace-count {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.trace-list {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+}
+
+.trace-card {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--text-muted);
+  border-radius: var(--radius);
+  padding: 0.85rem;
+  background: rgba(5, 5, 8, 0.72);
+}
+
+.trace-card.trace-passed { border-left-color: var(--green); }
+.trace-card.trace-failed { border-left-color: var(--amber); }
+.trace-card.trace-error { border-left-color: var(--red); }
+.trace-card.trace-skipped,
+.trace-card.trace-inconclusive { border-left-color: var(--blue); }
+
+.trace-card-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.trace-card-header strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.trace-card-header span {
+  color: var(--cyan);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--radius);
+  padding: 0.08rem 0.45rem;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.trace-card p {
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.55;
+  margin-top: 0.35rem;
+}
+
+.trace-card strong {
+  color: var(--text);
+}
+
+.trace-card pre {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 0.7rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-terminal);
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  font-size: 11px;
+}
+
+.empty-state.compact {
+  padding: 0.75rem;
+  text-align: left;
+  font-size: 11px;
+}
 
 /* ---- Toast Notification ---- */
 .toast {

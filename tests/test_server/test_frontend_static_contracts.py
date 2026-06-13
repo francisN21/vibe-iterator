@@ -30,3 +30,22 @@ def test_firebase_panel_redirect_preserves_stage_query() -> None:
     app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "window.location.href = '/scan?stage=firebase';" in app_js
+
+
+def test_dashboard_has_scan_timing_selector() -> None:
+    index = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="scan-timing-profile"' in index
+    assert "scan_timing_profile" in app_js
+    assert "trace_event" in app_js
+
+
+def test_results_page_has_trace_sections() -> None:
+    results = (STATIC_DIR / "results.html").read_text(encoding="utf-8")
+    app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+
+    assert "passed-checks" in results
+    assert "scan-trace" in results
+    assert "api-intelligence-trace" in results
+    assert "renderTraceSections" in app_js

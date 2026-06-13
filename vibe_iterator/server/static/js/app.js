@@ -90,6 +90,10 @@ function getApiIntelligenceMode() {
   return document.getElementById('api-intel-mode')?.value || 'auto';
 }
 
+function getScanTimingProfile() {
+  return document.getElementById('scan-timing-profile')?.value || 'balanced';
+}
+
 function updateApiIntelligenceWarning() {
   const warning = document.getElementById('api-intel-warning');
   if (!warning) return;
@@ -116,6 +120,11 @@ function renderHomeConfig(cfg) {
   } else {
     secondEl.textContent = 'not configured — cross-user checks disabled';
     secondEl.className = 'config-value warn';
+  }
+
+  const timingSelect = document.getElementById('scan-timing-profile');
+  if (timingSelect && cfg.scan_timing?.profile) {
+    timingSelect.value = cfg.scan_timing.profile;
   }
 
   // Stage cards
@@ -305,6 +314,7 @@ async function onStartScan() {
         stage: _selectedStage,
         scanner_overrides: overrides,
         api_intelligence_mode: getApiIntelligenceMode(),
+        scan_timing_profile: getScanTimingProfile(),
       }),
     });
     window.location.href = `/scan?stage=${encodeURIComponent(_selectedStage)}`;
@@ -333,7 +343,11 @@ async function startDiscovery() {
   try {
     await apiFetch('/api/scan/start', {
       method: 'POST',
-      body: JSON.stringify({ stage: 'discover', api_intelligence_mode: getApiIntelligenceMode() }),
+      body: JSON.stringify({
+        stage: 'discover',
+        api_intelligence_mode: getApiIntelligenceMode(),
+        scan_timing_profile: getScanTimingProfile(),
+      }),
     });
     window.location.href = '/scan?stage=discover';
   } catch (e) {
@@ -394,6 +408,7 @@ async function startFirebaseScan() {
         stage: 'firebase',
         scanner_overrides: overrides,
         api_intelligence_mode: getApiIntelligenceMode(),
+        scan_timing_profile: getScanTimingProfile(),
       }),
     });
     window.location.href = '/scan?stage=firebase';
@@ -486,6 +501,7 @@ function initScanPage() {
     .on('scanner_completed', onScannerCompleted)
     .on('scanner_skipped', onScannerSkipped)
     .on('finding', onFinding)
+    .on('trace_event', onTraceEvent)
     .on('page_navigated', onPageNavigated)
     .on('scan_completed', onScanCompleted)
     .on('scan_cancelled', onScanCancelled)
@@ -547,6 +563,27 @@ function onScannerProgress(event) {
   const { scanner_name, message, level } = event.data;
   const cls = { info: 'info', warn: 'warning', error: 'error' }[level] || 'info';
   addTermLine(`[${scanner_name}] ${message}`, cls, event.timestamp);
+}
+
+function onTraceEvent(event) {
+  const trace = event.data || {};
+  const cls = {
+    passed: 'success',
+    failed: 'warning',
+    skipped: 'muted',
+    inconclusive: 'info',
+    error: 'error',
+  }[trace.status] || 'info';
+  addTermLine(formatTraceEvent(trace), cls, event.timestamp);
+}
+
+function formatTraceEvent(trace) {
+  const status = String(trace.status || '').toUpperCase();
+  const scanner = trace.scanner || 'scanner';
+  const check = trace.check_name || 'check';
+  const target = trace.target || '';
+  const behavior = trace.observed_behavior || trace.verdict_reason || '';
+  return `[${scanner}] ${check} ${target} -> ${status}${behavior ? ' - ' + behavior : ''}`;
 }
 
 function onScannerCompleted(event) {
@@ -808,6 +845,7 @@ function renderResults(data) {
   renderExecSummary(data);
   renderFindings(data);
   renderPassedChecks(data);
+  renderTraceSections(data);
   setupResultsFilters();
   setupMarkActions();
   setupActionBar(data);
@@ -1192,6 +1230,65 @@ function renderPassedChecks(r) {
   document.getElementById('passed-body').innerHTML = passed.map(s =>
     `<div class="passed-check">${escHtml(s.scanner_name)} — ${fmtDuration(s.duration_seconds)}</div>`
   ).join('');
+}
+
+function renderTraceSections(result) {
+  const traceEvents = result.trace_events || [];
+  renderTraceList(
+    'passed-checks-list',
+    traceEvents.filter(event => event.status === 'passed' && event.scanner !== 'api_intelligence'),
+    'passed-checks-trace-count'
+  );
+  renderTraceList(
+    'api-intelligence-trace-list',
+    traceEvents.filter(event => event.scanner === 'api_intelligence'),
+    'api-intelligence-trace-count'
+  );
+  renderTraceList('scan-trace-list', traceEvents, 'scan-trace-count');
+}
+
+function renderTraceList(containerId, events, countId) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+
+  const countEl = countId ? document.getElementById(countId) : null;
+  if (countEl) countEl.textContent = String(events.length);
+
+  if (!events.length) {
+    container.innerHTML = '<p class="empty-state compact">No trace entries recorded for this section.</p>';
+    return;
+  }
+  container.innerHTML = events.map(renderTraceCard).join('');
+}
+
+function renderTraceCard(event) {
+  const actions = event.actions || [];
+  const evidence = actions.length
+    ? `<pre>${escHtml(JSON.stringify(actions, null, 2))}</pre>`
+    : '';
+  const targetUrl = event.target_url
+    ? `<p><strong>URL:</strong> ${escHtml(event.target_url)}</p>`
+    : '';
+  const recommendation = event.recommendation
+    ? `<p><strong>Recommendation:</strong> ${escHtml(event.recommendation)}</p>`
+    : '';
+
+  return `
+    <article class="trace-card trace-${escHtml(event.status || 'unknown')}">
+      <div class="trace-card-header">
+        <strong>${escHtml(event.check_name || event.scanner || 'Trace event')}</strong>
+        <span>${escHtml(event.status || '')}</span>
+      </div>
+      <p>${escHtml(event.common_exploit || '')}</p>
+      <p><strong>Target:</strong> ${escHtml(event.target || '')}</p>
+      ${targetUrl}
+      <p><strong>Expected:</strong> ${escHtml(event.security_expectation || '')}</p>
+      <p><strong>Observed:</strong> ${escHtml(event.observed_behavior || '')}</p>
+      <p><strong>Verdict:</strong> ${escHtml(event.verdict_reason || '')}</p>
+      ${recommendation}
+      ${evidence}
+    </article>
+  `;
 }
 
 function renderSpecialSections() {
