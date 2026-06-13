@@ -28,10 +28,16 @@ _SENSITIVE_KEY_PARTS = (
     "passwd",
     "secret",
     "session",
+    "anon_key",
+    "service_key",
+    "supabaseanonkey",
     "supabase_anon_key",
+    "supabasekey",
+    "supabase_key",
     "supabase_service_key",
     "token",
 )
+_EXACT_SENSITIVE_KEYS = {"code"}
 
 
 class TraceStatus(str, Enum):
@@ -92,9 +98,9 @@ class ScanTraceEvent:
         return {
             "id": self.id,
             "timestamp": self.timestamp.isoformat(),
-            "scanner": self.scanner,
-            "check_name": self.check_name,
-            "check_family": self.check_family,
+            "scanner": redact_value(self.scanner),
+            "check_name": redact_value(self.check_name),
+            "check_family": redact_value(self.check_family),
             "target": redact_value(self.target),
             "target_url": redact_value(self.target_url),
             "status": status.value,
@@ -150,7 +156,10 @@ def redact_value(value: Any, key: str | None = None) -> Any:
         return REDACTED
 
     if isinstance(value, dict):
-        return {item_key: redact_value(item_value, str(item_key)) for item_key, item_value in value.items()}
+        return {
+            _json_safe_key(item_key): redact_value(item_value, _json_safe_key(item_key))
+            for item_key, item_value in value.items()
+        }
 
     if isinstance(value, list):
         return [redact_value(item) for item in value]
@@ -161,7 +170,8 @@ def redact_value(value: Any, key: str | None = None) -> Any:
     if isinstance(value, str):
         return _mask_emails(_sanitize_url(_JWT_RE.sub(REDACTED, value)), _EMAIL_RE)
 
-    return _json_safe(value)
+    converted = _json_safe(value)
+    return converted if converted is value else redact_value(converted)
 
 
 def _coerce_status(status: TraceStatus | str) -> TraceStatus:
@@ -174,7 +184,14 @@ def _is_sensitive_key(key: str | None) -> bool:
     if key is None:
         return False
     normalized = key.lower().replace("-", "_")
-    return any(part in normalized for part in _SENSITIVE_KEY_PARTS)
+    compact = normalized.replace("_", "")
+    if normalized in _EXACT_SENSITIVE_KEYS or compact in _EXACT_SENSITIVE_KEYS:
+        return True
+    return any(
+        part in normalized or part.replace("_", "") in compact
+        for part in _SENSITIVE_KEY_PARTS
+        if part not in _EXACT_SENSITIVE_KEYS
+    )
 
 
 def _mask_emails(value: str, email_re: Pattern[str]) -> str:
@@ -234,7 +251,7 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, dict):
-        return {str(key): _json_safe(item) for key, item in value.items()}
+        return {_json_safe_key(key): _json_safe(item) for key, item in value.items()}
     if isinstance(value, (list, tuple, set)):
         return [_json_safe(item) for item in value]
     if is_dataclass(value) and not isinstance(value, type):
@@ -244,3 +261,12 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, PathLike):
         return fspath(value)
     return f"{value.__class__.__module__}.{value.__class__.__qualname__}"
+
+
+def _json_safe_key(key: Any) -> str:
+    safe_key = _json_safe(key)
+    if isinstance(safe_key, str):
+        return safe_key
+    if safe_key is None or isinstance(safe_key, (int, float, bool)):
+        return str(safe_key)
+    return f"{safe_key.__class__.__module__}.{safe_key.__class__.__qualname__}"

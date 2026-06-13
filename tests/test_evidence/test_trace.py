@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 from vibe_iterator.evidence import redact_value as package_redact_value
@@ -233,6 +234,26 @@ def test_scan_trace_event_redacts_text_fields() -> None:
     assert row["recommendation"] == "Rotate supabase_anon_key=[REDACTED]."
 
 
+def test_scan_trace_event_redacts_identity_text_fields() -> None:
+    event = ScanTraceEvent(
+        scanner="scanner token=secret",
+        check_name="Check runner@example.com",
+        check_family="Family code=oauth-secret",
+        target="target",
+        status=TraceStatus.PASSED,
+        security_expectation="expectation",
+        common_exploit="exploit",
+        observed_behavior="behavior",
+        verdict_reason="reason",
+    )
+
+    row = event.to_dict()
+
+    assert row["scanner"] == "scanner token=[REDACTED]"
+    assert row["check_name"] == "Check r***@example.com"
+    assert row["check_family"] == "Family code=[REDACTED]"
+
+
 def test_trace_action_redacts_label_and_note_text() -> None:
     action = TraceAction(
         label="Replay code=oauth-secret for runner@example.com",
@@ -243,6 +264,63 @@ def test_trace_action_redacts_label_and_note_text() -> None:
 
     assert row["label"] == "Replay code=[REDACTED] for r***@example.com"
     assert row["note"] == "Observed supabase_service_key=[REDACTED] and token=[REDACTED]."
+
+
+def test_redact_value_reredacts_dataclass_fields() -> None:
+    @dataclass
+    class Payload:
+        password: str
+        callback_url: str
+
+    row = redact_value(
+        Payload(
+            password="secret",
+            callback_url="https://app.example.test/callback?token=url-secret&state=ok",
+        )
+    )
+
+    assert row == {
+        "password": "[REDACTED]",
+        "callback_url": (
+            "https://app.example.test/callback?token=%5BREDACTED%5D&state=ok"
+        ),
+    }
+
+
+def test_redact_value_uses_deterministic_unknown_dict_keys() -> None:
+    class CustomKey:
+        pass
+
+    row = redact_value({CustomKey(): "visible"})
+
+    assert row == {
+        "tests.test_evidence.test_trace."
+        "test_redact_value_uses_deterministic_unknown_dict_keys.<locals>.CustomKey": "visible"
+    }
+    assert " object at 0x" not in next(iter(row))
+
+
+def test_redact_value_covers_common_supabase_key_names() -> None:
+    value = {
+        "supabaseAnonKey": "sb_publishable_secret",
+        "supabase_key": "sb_secret_key",
+        "url": "https://app.example.test/?supabaseAnonKey=sb_publishable_secret&view=full",
+        "text": "supabase_key=sb_secret_key.",
+    }
+
+    assert redact_value(value) == {
+        "supabaseAnonKey": "[REDACTED]",
+        "supabase_key": "[REDACTED]",
+        "url": "https://app.example.test/?supabaseAnonKey=%5BREDACTED%5D&view=full",
+        "text": "supabase_key=[REDACTED].",
+    }
+
+
+def test_redact_value_preserves_non_secret_code_words() -> None:
+    assert redact_value({"status_code": 401, "error_code": "invalid_login"}) == {
+        "status_code": 401,
+        "error_code": "invalid_login",
+    }
 
 
 def test_trace_recorder_summary_counts_statuses() -> None:
