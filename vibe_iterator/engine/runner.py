@@ -336,6 +336,17 @@ class ScanRunner:
             # 6. Run each scanner                                              #
             # ---------------------------------------------------------------- #
             last_trace_emit_count = 0
+
+            def _sync_trace_events() -> None:
+                nonlocal last_trace_emit_count
+
+                trace_events = trace_recorder.to_list()
+                for event in trace_events[last_trace_emit_count:]:
+                    self._emit("trace_event", event)
+                last_trace_emit_count = len(trace_events)
+                self._result.trace_events = trace_events
+                self._result.trace_summary = trace_recorder.summary()
+
             for idx, scanner in enumerate(scanners):
                 if self._cancel_requested:
                     self._emit("scan_cancelled", {
@@ -388,6 +399,7 @@ class ScanRunner:
                         scanner_name=scanner.name, status="timeout",
                         findings_count=0, duration_seconds=self.config.scanner_timeout_seconds,
                     ))
+                    _sync_trace_events()
                     continue
                 except asyncio.CancelledError:
                     self._emit("scan_cancelled", {
@@ -398,6 +410,7 @@ class ScanRunner:
                     self._result.status = "cancelled"
                     self._result.completed_at = datetime.now(timezone.utc).isoformat()
                     self._result.duration_seconds = round(time.monotonic() - scan_start, 2)
+                    _sync_trace_events()
                     return self._result
                 except Exception as exc:
                     logger.exception("Scanner '%s' raised an exception", scanner.name)
@@ -411,6 +424,7 @@ class ScanRunner:
                         scanner_name=scanner.name, status="error",
                         findings_count=0, duration_seconds=time.monotonic() - scanner_start,
                     ))
+                    _sync_trace_events()
                     continue
                 finally:
                     self._active_task = None
@@ -435,12 +449,7 @@ class ScanRunner:
                         "page": f.page,
                     })
 
-                trace_events = trace_recorder.to_list()
-                for event in trace_events[last_trace_emit_count:]:
-                    self._emit("trace_event", event)
-                last_trace_emit_count = len(trace_events)
-                self._result.trace_events = trace_events
-                self._result.trace_summary = trace_recorder.summary()
+                _sync_trace_events()
 
                 outcome = "passed" if not findings else "findings"
                 self._emit("scanner_completed", {

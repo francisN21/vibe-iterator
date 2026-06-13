@@ -155,3 +155,88 @@ async def test_runner_exposes_trace_recorder_to_scanners() -> None:
     emitted_trace_events = [event for event in events if event.type == "trace_event"]
     assert len(emitted_trace_events) == 1
     assert emitted_trace_events[0].data == trace_events[0]
+
+
+@pytest.mark.asyncio
+async def test_runner_syncs_trace_events_when_scanner_raises() -> None:
+    class TraceThenRaiseScanner:
+        name = "trace_then_raise"
+        category = "Trace"
+        requires_stack = ["any"]
+        requires_second_account = False
+
+        def run(self, session, listeners, config):
+            listeners["trace_recorder"].record(
+                scanner=self.name,
+                check_name="exception check",
+                check_family="test",
+                target="fixture target",
+                target_url=config.target,
+                status=TraceStatus.ERROR,
+                security_expectation="Trace events survive recoverable scanner errors.",
+                common_exploit="A scanner crash hides proof already collected.",
+                observed_behavior="Scanner recorded trace evidence before raising.",
+                verdict_reason="The scanner raised after recording trace evidence.",
+            )
+            raise RuntimeError("scanner exploded")
+
+    class PassingScanner:
+        name = "passing_scanner"
+        category = "Trace"
+        requires_stack = ["any"]
+        requires_second_account = False
+
+        def run(self, session, listeners, config):
+            return []
+
+    events = []
+    config = _make_runner_config(["trace_then_raise", "passing_scanner"])
+    runner = ScanRunner(config, on_event=events.append, scan_id="trace-error-test")
+    session = _FakeSession()
+    api_inventory = SimpleNamespace(endpoints=[], generated_at="2026-01-01T00:00:00+00:00")
+
+    with patch(
+        "vibe_iterator.engine.runner._load_scanner",
+        side_effect=[TraceThenRaiseScanner(), PassingScanner()],
+    ), \
+            patch("vibe_iterator.crawler.browser.launch", return_value=session), \
+            patch("vibe_iterator.crawler.auth.login"), \
+            patch("vibe_iterator.crawler.navigator.crawl_pages", return_value=[]), \
+            patch("vibe_iterator.listeners.network.NetworkListener.attach"), \
+            patch("vibe_iterator.listeners.console.ConsoleListener.attach"), \
+            patch("vibe_iterator.listeners.network.NetworkListener.summary", return_value={"total": 0}), \
+            patch("vibe_iterator.listeners.network.NetworkListener.detach"), \
+            patch("vibe_iterator.listeners.console.ConsoleListener.detach"), \
+            patch("vibe_iterator.engine.runner.build_api_inventory", return_value=api_inventory):
+        result = await runner.run("dev")
+
+    assert result.status == "completed"
+    assert [(item.scanner_name, item.status) for item in result.scanner_results] == [
+        ("trace_then_raise", "error"),
+        ("passing_scanner", "passed"),
+    ]
+    assert len(result.trace_events) == 1
+    assert result.trace_events[0]["scanner"] == "trace_then_raise"
+    assert result.trace_events[0]["status"] == "error"
+    assert result.trace_summary == {
+        "total": 1,
+        "failed": 0,
+        "passed": 0,
+        "skipped": 0,
+        "inconclusive": 0,
+        "error": 1,
+    }
+
+    event_types_and_names = [
+        (event.type, event.data.get("scanner_name") or event.data.get("scanner"))
+        for event in events
+    ]
+    trace_event_indexes = [
+        idx for idx, (event_type, _) in enumerate(event_types_and_names)
+        if event_type == "trace_event"
+    ]
+    second_scanner_started_index = event_types_and_names.index(
+        ("scanner_started", "passing_scanner")
+    )
+    assert len(trace_event_indexes) == 1
+    assert trace_event_indexes[0] < second_scanner_started_index
