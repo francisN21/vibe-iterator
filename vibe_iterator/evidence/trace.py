@@ -176,7 +176,11 @@ def _mask_emails(value: str, email_re: Pattern[str]) -> str:
 
 
 def _sanitize_url(value: str) -> str:
-    parsed = urlsplit(value)
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return value
+
     if not parsed.query and not parsed.fragment:
         return value
 

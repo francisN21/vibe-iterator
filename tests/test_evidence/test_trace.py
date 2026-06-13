@@ -112,6 +112,14 @@ def test_trace_action_request_url_redacts_sensitive_parameters() -> None:
     )
 
 
+def test_malformed_url_like_strings_do_not_raise_during_redaction() -> None:
+    malformed = "http://[::1"
+    action = TraceAction(label="Capture malformed URL", request={"url": malformed})
+
+    assert redact_value(malformed) == malformed
+    assert action.to_dict()["request"]["url"] == malformed
+
+
 def test_trace_recorder_summary_counts_statuses() -> None:
     recorder = TraceRecorder()
 
