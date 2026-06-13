@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import logging
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -146,19 +147,23 @@ class _ScopedTraceRecorder:
     def __init__(self, backing: TraceRecorder) -> None:
         self._backing = backing
         self._active = True
+        self._lock = threading.Lock()
 
     def deactivate(self) -> None:
-        self._active = False
+        with self._lock:
+            self._active = False
 
     def record(self, **kwargs: Any) -> Any:
-        if not self._active:
-            return None
-        return self._backing.record(**kwargs)
+        with self._lock:
+            if not self._active:
+                return None
+            return self._backing.record(**kwargs)
 
     def add(self, event: Any) -> Any:
-        if not self._active:
-            return event
-        return self._backing.add(event)
+        with self._lock:
+            if not self._active:
+                return event
+            return self._backing.add(event)
 
 
 # --------------------------------------------------------------------------- #

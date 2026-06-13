@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -9,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from vibe_iterator.api_inventory import ApiIntelligenceConfig
-from vibe_iterator.engine.runner import ScanResult, ScanRunner
+from vibe_iterator.engine.runner import ScanResult, ScanRunner, _ScopedTraceRecorder
 from vibe_iterator.evidence.trace import TraceRecorder, TraceStatus
 from vibe_iterator.history import serialize_result
 
@@ -17,6 +18,23 @@ from vibe_iterator.history import serialize_result
 class _FakeSession:
     def quit(self) -> None:
         pass
+
+
+class _BlockingBackingRecorder:
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.events: list[dict] = []
+
+    def record(self, **kwargs):
+        self.entered.set()
+        self.release.wait(timeout=5)
+        self.events.append(kwargs)
+        return kwargs
+
+    def add(self, event):
+        self.events.append(event)
+        return event
 
 
 def _make_runner_config(scanners: list[str]) -> MagicMock:
@@ -96,6 +114,37 @@ def test_scan_result_serializes_trace_events_summary_and_timing_profile() -> Non
         "error": 0,
     }
     assert serialized["timing_profile"] == timing_profile
+
+
+def test_scoped_trace_recorder_deactivation_waits_for_inflight_record() -> None:
+    backing = _BlockingBackingRecorder()
+    recorder = _ScopedTraceRecorder(backing)
+
+    record_thread = threading.Thread(
+        target=lambda: recorder.record(
+            scanner="slow_scanner",
+            check_name="slow check",
+        )
+    )
+    record_thread.start()
+    assert backing.entered.wait(timeout=1)
+
+    deactivated = threading.Event()
+    deactivate_thread = threading.Thread(
+        target=lambda: (recorder.deactivate(), deactivated.set())
+    )
+    deactivate_thread.start()
+
+    assert not deactivated.wait(timeout=0.05)
+
+    backing.release.set()
+    record_thread.join(timeout=1)
+    deactivate_thread.join(timeout=1)
+
+    assert deactivated.is_set()
+    assert backing.events == [{"scanner": "slow_scanner", "check_name": "slow check"}]
+    assert recorder.record(scanner="late_scanner") is None
+    assert backing.events == [{"scanner": "slow_scanner", "check_name": "slow check"}]
 
 
 @pytest.mark.asyncio
