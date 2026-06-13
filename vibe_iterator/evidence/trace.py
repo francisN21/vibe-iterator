@@ -20,10 +20,14 @@ _SENSITIVE_KEY_PARTS = (
     "cookie",
     "api_key",
     "apikey",
+    "code",
+    "csrf",
     "password",
     "passwd",
     "secret",
     "session",
+    "supabase_anon_key",
+    "supabase_service_key",
     "token",
 )
 
@@ -222,4 +226,6 @@ def _json_safe(value: Any) -> Any:
         return [_json_safe(item) for item in value]
     if is_dataclass(value) and not isinstance(value, type):
         return _json_safe(value.__dict__)
-    return value
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)

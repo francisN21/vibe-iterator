@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from vibe_iterator.evidence.trace import (
     ScanTraceEvent,
     TraceAction,
@@ -118,6 +121,45 @@ def test_malformed_url_like_strings_do_not_raise_during_redaction() -> None:
 
     assert redact_value(malformed) == malformed
     assert action.to_dict()["request"]["url"] == malformed
+
+
+def test_trace_action_serializes_unknown_objects_to_json_safe_values() -> None:
+    action = TraceAction(label="Capture path", request={"path": Path("x")})
+
+    row = action.to_dict()
+
+    assert row["request"]["path"] == "x"
+    assert json.loads(json.dumps(row))["request"]["path"] == "x"
+
+
+def test_url_redaction_covers_oauth_and_supabase_parameters() -> None:
+    value = (
+        "https://app.example.test/callback?code=oauth-secret&state=ok"
+        "&csrf=csrf-secret&supabase_service_key=service-secret"
+        "&supabase_anon_key=anon-secret&view=full"
+    )
+
+    assert redact_value(value) == (
+        "https://app.example.test/callback?code=%5BREDACTED%5D&state=ok"
+        "&csrf=%5BREDACTED%5D&supabase_service_key=%5BREDACTED%5D"
+        "&supabase_anon_key=%5BREDACTED%5D&view=full"
+    )
+
+
+def test_redact_value_masks_supabase_and_csrf_dict_keys() -> None:
+    value = {
+        "csrf": "csrf-secret",
+        "supabase_service_key": "service-secret",
+        "supabase_anon_key": "anon-secret",
+        "safe": "visible",
+    }
+
+    assert redact_value(value) == {
+        "csrf": "[REDACTED]",
+        "supabase_service_key": "[REDACTED]",
+        "supabase_anon_key": "[REDACTED]",
+        "safe": "visible",
+    }
 
 
 def test_trace_recorder_summary_counts_statuses() -> None:
