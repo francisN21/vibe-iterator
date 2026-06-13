@@ -380,6 +380,12 @@ Aggressive mode sends extra HTTP requests to candidate API routes and methods. U
 
 The dashboard exposes this as the **API Intelligence** selector. The results view and exported HTML report include an API Inventory with method, path, status codes, content types, auth hints, source, confidence, risk tags, and inferred parameters.
 
+### Scan Trace And Audit Evidence
+
+Vibe Iterator records a scan trace for tested checks, including findings, passed checks, skipped checks, inconclusive checks, and scanner errors. Trace entries explain the common exploit or probe that was attempted, the request/response evidence captured, the observed behavior, and the verdict.
+
+The dashboard and exported HTML report include Passed Checks, API Intelligence Trace, Skipped/Inconclusive checks, and a Scan Trace Appendix with redacted JSON evidence. Recommendations are shown only for failed checks that produced findings.
+
 ### `vibe-iterator.config.yaml`
 
 ```yaml
@@ -395,6 +401,15 @@ api_intelligence:
   wordlists:
     routes: builtin
     params: builtin
+
+scan_timing:
+  profile: balanced # fast | balanced | thorough | custom
+  page_load_wait_seconds: 3.0
+  between_pages_seconds: 1.0
+  between_scanners_seconds: 1.0
+  between_active_probes_ms: 500
+  request_timeout_seconds: 8.0
+  capture_network_idle_seconds: 2.0
 
 pages:
   - /
