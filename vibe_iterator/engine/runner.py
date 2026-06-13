@@ -140,6 +140,27 @@ def _load_scanner(name: str) -> Any:
     return module.Scanner()
 
 
+class _ScopedTraceRecorder:
+    """Per-scanner facade that ignores writes after the scanner exits."""
+
+    def __init__(self, backing: TraceRecorder) -> None:
+        self._backing = backing
+        self._active = True
+
+    def deactivate(self) -> None:
+        self._active = False
+
+    def record(self, **kwargs: Any) -> Any:
+        if not self._active:
+            return None
+        return self._backing.record(**kwargs)
+
+    def add(self, event: Any) -> Any:
+        if not self._active:
+            return event
+        return self._backing.add(event)
+
+
 # --------------------------------------------------------------------------- #
 # ScanRunner                                                                   #
 # --------------------------------------------------------------------------- #
@@ -329,7 +350,6 @@ class ScanRunner:
                 "console": console,
                 "storage": storage,
                 "api_inventory": api_inventory,
-                "trace_recorder": trace_recorder,
             }
 
             # ---------------------------------------------------------------- #
@@ -379,6 +399,12 @@ class ScanRunner:
 
                 scanner_start = time.monotonic()
                 findings: list[Finding] = []
+                scoped_trace_recorder = _ScopedTraceRecorder(trace_recorder)
+                listeners["trace_recorder"] = scoped_trace_recorder
+
+                def _finish_scoped_trace() -> None:
+                    scoped_trace_recorder.deactivate()
+                    _sync_trace_events()
 
                 try:
                     self._active_task = asyncio.create_task(
@@ -399,7 +425,7 @@ class ScanRunner:
                         scanner_name=scanner.name, status="timeout",
                         findings_count=0, duration_seconds=self.config.scanner_timeout_seconds,
                     ))
-                    _sync_trace_events()
+                    _finish_scoped_trace()
                     continue
                 except asyncio.CancelledError:
                     self._emit("scan_cancelled", {
@@ -410,7 +436,7 @@ class ScanRunner:
                     self._result.status = "cancelled"
                     self._result.completed_at = datetime.now(timezone.utc).isoformat()
                     self._result.duration_seconds = round(time.monotonic() - scan_start, 2)
-                    _sync_trace_events()
+                    _finish_scoped_trace()
                     return self._result
                 except Exception as exc:
                     logger.exception("Scanner '%s' raised an exception", scanner.name)
@@ -424,7 +450,7 @@ class ScanRunner:
                         scanner_name=scanner.name, status="error",
                         findings_count=0, duration_seconds=time.monotonic() - scanner_start,
                     ))
-                    _sync_trace_events()
+                    _finish_scoped_trace()
                     continue
                 finally:
                     self._active_task = None
@@ -449,7 +475,7 @@ class ScanRunner:
                         "page": f.page,
                     })
 
-                _sync_trace_events()
+                _finish_scoped_trace()
 
                 outcome = "passed" if not findings else "findings"
                 self._emit("scanner_completed", {

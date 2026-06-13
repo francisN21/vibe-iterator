@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -240,3 +241,80 @@ async def test_runner_syncs_trace_events_when_scanner_raises() -> None:
     )
     assert len(trace_event_indexes) == 1
     assert trace_event_indexes[0] < second_scanner_started_index
+
+
+@pytest.mark.asyncio
+async def test_runner_ignores_late_trace_records_after_scanner_timeout() -> None:
+    stale_recorder = None
+
+    class TimeoutScanner:
+        name = "timeout_scanner"
+        category = "Trace"
+        requires_stack = ["any"]
+        requires_second_account = False
+
+        def run(self, session, listeners, config):
+            nonlocal stale_recorder
+            stale_recorder = listeners["trace_recorder"]
+            time.sleep(0.2)
+            return []
+
+    class LaterScanner:
+        name = "later_scanner"
+        category = "Trace"
+        requires_stack = ["any"]
+        requires_second_account = False
+
+        def run(self, session, listeners, config):
+            assert stale_recorder is not None
+            stale_recorder.record(
+                scanner="timeout_scanner",
+                check_name="late timeout check",
+                check_family="test",
+                target="fixture target",
+                target_url=config.target,
+                status=TraceStatus.ERROR,
+                security_expectation="Timed-out scanner trace writes are ignored after timeout.",
+                common_exploit="A late timeout write is emitted during a later scanner.",
+                observed_behavior="A stale recorder reference was used after timeout.",
+                verdict_reason="The scanner had already timed out.",
+            )
+            return []
+
+    events = []
+    config = _make_runner_config(["timeout_scanner", "later_scanner"])
+    config.scanner_timeout_seconds = 0.02
+    runner = ScanRunner(config, on_event=events.append, scan_id="trace-timeout-test")
+    session = _FakeSession()
+    api_inventory = SimpleNamespace(endpoints=[], generated_at="2026-01-01T00:00:00+00:00")
+
+    with patch(
+        "vibe_iterator.engine.runner._load_scanner",
+        side_effect=[TimeoutScanner(), LaterScanner()],
+    ), \
+            patch("vibe_iterator.crawler.browser.launch", return_value=session), \
+            patch("vibe_iterator.crawler.auth.login"), \
+            patch("vibe_iterator.crawler.navigator.crawl_pages", return_value=[]), \
+            patch("vibe_iterator.listeners.network.NetworkListener.attach"), \
+            patch("vibe_iterator.listeners.console.ConsoleListener.attach"), \
+            patch("vibe_iterator.listeners.network.NetworkListener.summary", return_value={"total": 0}), \
+            patch("vibe_iterator.listeners.network.NetworkListener.detach"), \
+            patch("vibe_iterator.listeners.console.ConsoleListener.detach"), \
+            patch("vibe_iterator.engine.runner.build_api_inventory", return_value=api_inventory):
+        result = await runner.run("dev")
+
+    assert result.status == "completed"
+    assert [(item.scanner_name, item.status) for item in result.scanner_results] == [
+        ("timeout_scanner", "timeout"),
+        ("later_scanner", "passed"),
+    ]
+    assert result.trace_events == []
+    assert result.trace_summary == {
+        "total": 0,
+        "failed": 0,
+        "passed": 0,
+        "skipped": 0,
+        "inconclusive": 0,
+        "error": 0,
+    }
+    assert [event.type for event in events].count("trace_event") == 0
