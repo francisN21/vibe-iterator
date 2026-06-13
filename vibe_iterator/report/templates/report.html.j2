@@ -261,6 +261,99 @@ body { padding: 0; }
   </div>
   {% endif %}
 
+  <!-- ---- Scan trace ---- -->
+  <div class="section-title">Passed Checks</div>
+  {% if trace_sections.passed %}
+    {% for event in trace_sections.passed %}
+    <div class="finding-card-export">
+      <div class="finding-body" style="border-top:none; padding-top:16px;">
+        <div class="finding-section-label">{{ event.check_name }}</div>
+        <div class="finding-section-content">
+          <p><strong>Common check:</strong> {{ event.common_exploit }}</p>
+          <p><strong>Target:</strong> {{ event.target }}</p>
+          <p><strong>Observed behavior:</strong> {{ event.observed_behavior }}</p>
+          <p><strong>Why it passed:</strong> {{ event.verdict_reason }}</p>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  {% else %}
+  <p style="color:var(--text-muted)">No passed checks were recorded.</p>
+  {% endif %}
+
+  <div class="section-title">API Intelligence Trace</div>
+  {% for event in trace_sections.api_intelligence %}
+  <div class="finding-card-export">
+    <div class="finding-body" style="border-top:none; padding-top:16px;">
+      <div class="finding-section-label">{{ event.check_name }}</div>
+      <div class="finding-section-content">
+        <p><strong>Status:</strong> {{ event.status }}</p>
+        <p><strong>Target:</strong> {{ event.target }}</p>
+        <p><strong>Observed behavior:</strong> {{ event.observed_behavior }}</p>
+        <p><strong>Verdict:</strong> {{ event.verdict_reason }}</p>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <p style="color:var(--text-muted)">No API Intelligence trace entries were recorded.</p>
+  {% endfor %}
+
+  <div class="section-title">Skipped / Inconclusive / Errors</div>
+  {% for event in trace_sections.skipped_inconclusive_errors %}
+  <div class="finding-card-export">
+    <div class="finding-body" style="border-top:none; padding-top:16px;">
+      <div class="finding-section-label">{{ event.check_name }}</div>
+      <div class="finding-section-content">
+        <p><strong>Status:</strong> {{ event.status }}</p>
+        <p><strong>Target:</strong> {{ event.target }}</p>
+        <p><strong>Reason:</strong> {{ event.verdict_reason }}</p>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <p style="color:var(--text-muted)">No skipped, inconclusive, or error trace entries were recorded.</p>
+  {% endfor %}
+
+  <div class="section-title">Scan Trace Appendix</div>
+  {% for event in trace_sections.all %}
+  <details class="finding-card-export">
+    <summary class="finding-summary">
+      <span class="finding-title-text">{{ event.scanner }} - {{ event.check_name }}</span>
+      <span class="status-{{ event.status }}">{{ event.status }}</span>
+    </summary>
+    <div class="finding-body">
+      <div class="finding-section">
+        <div class="finding-section-label">Security expectation</div>
+        <div class="finding-section-content">{{ event.security_expectation }}</div>
+      </div>
+      <div class="finding-section">
+        <div class="finding-section-label">Common exploit or probe</div>
+        <div class="finding-section-content">{{ event.common_exploit }}</div>
+      </div>
+      <div class="finding-section">
+        <div class="finding-section-label">Observed</div>
+        <div class="finding-section-content">{{ event.observed_behavior }}</div>
+      </div>
+      <div class="finding-section">
+        <div class="finding-section-label">Verdict</div>
+        <div class="finding-section-content">{{ event.verdict_reason }}</div>
+      </div>
+      {% if event.recommendation %}
+      <div class="finding-section">
+        <div class="finding-section-label">Recommendation</div>
+        <div class="finding-section-content">{{ event.recommendation }}</div>
+      </div>
+      {% endif %}
+      <div class="finding-section">
+        <div class="finding-section-label">Actions</div>
+        <div class="llm-box">{{ event.actions | tojson(indent=2) }}</div>
+      </div>
+    </div>
+  </details>
+  {% else %}
+  <p style="color:var(--text-muted)">No scan trace entries were recorded.</p>
+  {% endfor %}
+
   <!-- ---- Scanner summary ---- -->
   <div class="section-title">Scanner Results</div>
   <table class="scanner-table">

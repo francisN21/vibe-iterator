@@ -223,3 +223,56 @@ def test_api_inventory_in_report() -> None:
 
     assert "API Inventory" in html
     assert "/api/users" in html
+
+
+def test_report_includes_trace_sections() -> None:
+    result = _make_result()
+    result.trace_events = [
+        {
+            "scanner": "rate_limit_check",
+            "check_name": "Login burst",
+            "check_family": "Rate Limiting",
+            "target": "POST /api/auth/login",
+            "status": "passed",
+            "security_expectation": "429 by attempt 6.",
+            "common_exploit": "Credential stuffing burst",
+            "actions": [
+                {
+                    "label": "attempt 6",
+                    "response": {"status": 429, "json": {"error": "rate limited"}},
+                }
+            ],
+            "observed_behavior": "Received HTTP 429 with Retry-After on attempt 6.",
+            "verdict_reason": "Rate limit active.",
+            "recommendation": None,
+        },
+        {
+            "scanner": "api_intelligence",
+            "check_name": "Aggressive route candidate probe",
+            "check_family": "API Inventory",
+            "target": "POST /api/auth/verify",
+            "status": "skipped",
+            "security_expectation": "Only real endpoints enter inventory.",
+            "common_exploit": "Route brute-force API surface discovery",
+            "actions": [],
+            "observed_behavior": "Received HTTP 404.",
+            "verdict_reason": "Candidate rejected.",
+            "recommendation": None,
+        },
+    ]
+    result.trace_summary = {
+        "total": 2,
+        "passed": 1,
+        "skipped": 1,
+        "failed": 0,
+        "inconclusive": 0,
+        "error": 0,
+    }
+
+    html = generate(result)
+
+    assert "Passed Checks" in html
+    assert "API Intelligence Trace" in html
+    assert "Scan Trace Appendix" in html
+    assert "Credential stuffing burst" in html
+    assert "rate limited" in html

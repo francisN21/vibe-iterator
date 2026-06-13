@@ -82,6 +82,27 @@ def _build_context(result: ScanResult, css: str) -> dict[str, Any]:
         for sr in result.scanner_results
     ]
 
+    trace_events = getattr(result, "trace_events", []) or []
+    trace_sections = {
+        "passed": [
+            event
+            for event in trace_events
+            if event.get("status") == "passed" and event.get("scanner") != "api_intelligence"
+        ],
+        "api_intelligence": [
+            event for event in trace_events if event.get("scanner") == "api_intelligence"
+        ],
+        "skipped_inconclusive_errors": [
+            event
+            for event in trace_events
+            if (
+                event.get("status") in {"skipped", "inconclusive", "error"}
+                and event.get("scanner") != "api_intelligence"
+            )
+        ],
+        "all": trace_events,
+    }
+
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     return {
@@ -100,6 +121,8 @@ def _build_context(result: ScanResult, css: str) -> dict[str, Any]:
         "sev_counts": sev_counts,
         "findings_by_cat": sorted_categories,
         "scanner_results": scanner_results,
+        "trace_sections": trace_sections,
+        "trace_summary": getattr(result, "trace_summary", {}) or {},
         "pages_crawled": result.pages_crawled or [],
         "requests_captured": result.requests_captured or {},
         "stack_detected": result.stack_detected or "unknown",
