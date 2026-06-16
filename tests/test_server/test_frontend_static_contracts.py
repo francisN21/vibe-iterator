@@ -46,9 +46,14 @@ def test_dashboard_has_abuse_rate_limit_selector() -> None:
     app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert 'id="abuse-rate-limit-mode"' in index
-    assert "abuse_rate_limit_mode" in app_js
+    for mode in ("auto", "off", "safe", "balanced", "aggressive"):
+        assert f'<option value="{mode}"' in index
+
+    assert app_js.count("abuse_rate_limit_mode: getAbuseRateLimitMode(),") == 3
     assert "updateAbuseRateLimitWarning" in app_js
+    assert "getAbuseRateLimitMode() !== 'aggressive'" in app_js
     assert "Aggressive mode may create test accounts or send test form submissions" in index
+    assert "Use it only on apps you own or have permission to test." in index
 
 
 def test_results_page_has_trace_sections() -> None:
