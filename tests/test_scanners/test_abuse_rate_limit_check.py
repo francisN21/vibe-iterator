@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from vibe_iterator.api_inventory import ApiEndpoint, ApiInventory
+from vibe_iterator.api_inventory import ApiEndpoint, ApiInventory, ApiParameter
 from vibe_iterator.config import AbuseRateLimitConfig
 from vibe_iterator.evidence.trace import TraceRecorder
 from vibe_iterator.scanners.abuse_rate_limit_check import Scanner
@@ -34,6 +34,7 @@ def _endpoint(
     path: str,
     *,
     risk_tags: list[str],
+    parameters: list[ApiParameter] | None = None,
     confidence: str = "confirmed",
     method: str = "POST",
 ) -> ApiEndpoint:
@@ -46,6 +47,7 @@ def _endpoint(
         status_codes=[200],
         content_types=["application/json"],
         request_content_types=["application/json"],
+        parameters=parameters or [],
         sources=["network"],
         risk_tags=risk_tags,
         confidence=confidence,
@@ -131,6 +133,8 @@ def test_off_mode_records_skipped_trace_and_sends_no_requests(monkeypatch: pytes
 def test_balanced_signup_candidate_reports_rotating_email_abuse(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    recorder = TraceRecorder()
+
     findings, calls = _run_with_responses(
         monkeypatch,
         endpoint=_endpoint(
@@ -138,20 +142,39 @@ def test_balanced_signup_candidate_reports_rotating_email_abuse(
             risk_tags=["state_changing", "signup", "email_sending"],
         ),
         responses=[(201, {}, '{"success": true, "created": true}')],
+        recorder=recorder,
     )
 
     assert len(findings) == 1
     finding = findings[0]
+    evidence = finding.evidence
     emails = [call["payload"]["email"] for call in calls]
     assert len(calls) == 5
     assert len(set(emails)) == 5
     assert all(email.startswith("vi-abuse-") for email in emails)
     assert "real-user@example.com" not in emails
     assert finding.severity == Severity.MEDIUM
-    assert finding.evidence["proof_quality"] == "rotating_email_abuse_accepted"
-    assert finding.evidence["abuse_flow"] == "signup_flood"
-    assert finding.evidence["attempts_sent"] == 5
-    assert finding.evidence["unique_emails_used"] == 5
+    assert evidence["proof_quality"] == "rotating_email_abuse_accepted"
+    assert evidence["abuse_flow"] == "signup_flood"
+    assert evidence["mode"] == "balanced"
+    assert evidence["attempts_sent"] == 5
+    assert evidence["unique_emails_used"] == 5
+    assert evidence["sample_request"] == {
+        "method": "POST",
+        "url": "http://localhost:3000/api/auth/signup",
+        "json_shape": ["email", "password", "name"],
+    }
+    assert evidence["sample_response"] == {
+        "status": 201,
+        "json": {"success": True, "created": True},
+    }
+    assert evidence["attempts"][0]["email"] == "vi-abuse-redacted-1@vibe-iterator-test.invalid"
+    assert all("vi-abuse-redacted-" in attempt["email"] for attempt in evidence["attempts"])
+    assert not any(email in str(evidence) for email in emails)
+
+    event = recorder.to_list()[0]
+    assert event["status"] == "failed"
+    assert event["finding_id"] == finding.id
 
 
 def test_contact_429_with_retry_after_by_attempt_three_records_passed_trace(
@@ -281,3 +304,66 @@ def test_http_and_body_ambiguity_records_inconclusive_without_finding(
 
     assert findings == []
     assert recorder.to_list()[0]["status"] == "inconclusive"
+
+
+def test_repeated_204_responses_are_inconclusive_without_finding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder = TraceRecorder()
+
+    findings, _calls = _run_with_responses(
+        monkeypatch,
+        endpoint=_endpoint(
+            "/api/auth/signup",
+            risk_tags=["state_changing", "signup", "email_sending"],
+        ),
+        responses=[(204, {}, "")],
+        recorder=recorder,
+    )
+
+    assert findings == []
+    assert recorder.to_list()[0]["status"] == "inconclusive"
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        _endpoint("/api/support/ticket", risk_tags=[]),
+        _endpoint("/api/auth/signup", risk_tags=[]),
+    ],
+)
+def test_path_only_candidates_without_tags_or_parameters_are_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: ApiEndpoint,
+) -> None:
+    post_json = MagicMock()
+    monkeypatch.setattr("vibe_iterator.scanners.abuse_rate_limit_check._post_json", post_json)
+    recorder = TraceRecorder()
+
+    findings = Scanner().run(
+        session=None,
+        listeners={"api_inventory": _inventory(endpoint), "trace_recorder": recorder},
+        config=_config(),
+    )
+
+    assert findings == []
+    post_json.assert_not_called()
+    assert recorder.to_list()[0]["status"] == "skipped"
+
+
+def test_signup_path_with_body_email_parameter_is_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    findings, calls = _run_with_responses(
+        monkeypatch,
+        endpoint=_endpoint(
+            "/api/auth/signup",
+            risk_tags=[],
+            parameters=[ApiParameter(name="email", location="body")],
+        ),
+        responses=[(201, {}, '{"success": true, "created": true}')],
+    )
+
+    assert len(calls) == 5
+    assert len(findings) == 1
+    assert findings[0].evidence["abuse_flow"] == "signup_flood"

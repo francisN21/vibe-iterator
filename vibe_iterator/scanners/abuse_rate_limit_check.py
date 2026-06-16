@@ -35,6 +35,13 @@ _FLOW_FLAGS = {
     "magic_link_flood": "include_magic_link",
     "verification_resend_flood": "include_verification_resend",
 }
+_FLOW_TAGS = {
+    "signup_flood": {"signup"},
+    "contact_form_flood": {"contact", "lead"},
+    "password_reset_flood": {"password_reset"},
+    "magic_link_flood": {"magic_link"},
+    "verification_resend_flood": {"verification"},
+}
 _ACCEPTED_STATUSES = set(range(200, 300))
 _ACCEPTANCE_SIGNALS = (
     "accepted",
@@ -235,19 +242,48 @@ def _inventory_candidates(inventory: Any) -> list[_Candidate]:
 def _flow_for_endpoint(endpoint: Any) -> str | None:
     tags = {str(tag).lower() for tag in getattr(endpoint, "risk_tags", [])}
     path = (getattr(endpoint, "path", "") or urlparse(getattr(endpoint, "url", "")).path).lower()
-    if "signup" in tags or any(token in path for token in ("signup", "sign-up", "register", "create-account", "create-user")):
+    if _has_flow_tag(tags, "signup_flood"):
         return "signup_flood"
-    if "contact" in tags or "lead" in tags or any(
-        token in path for token in ("contact", "support", "lead", "leads", "waitlist", "newsletter", "demo", "quote")
-    ):
+    if _has_flow_tag(tags, "contact_form_flood"):
         return "contact_form_flood"
-    if "password_reset" in tags or any(token in path for token in ("forgot", "reset-password", "password-reset")):
+    if _has_flow_tag(tags, "password_reset_flood"):
         return "password_reset_flood"
-    if "magic_link" in tags or any(token in path for token in ("magic", "magic-link", "otp")):
+    if _has_flow_tag(tags, "magic_link_flood"):
         return "magic_link_flood"
-    if "verification" in tags or any(token in path for token in ("resend-verification", "verification", "verify")):
+    if _has_flow_tag(tags, "verification_resend_flood"):
+        return "verification_resend_flood"
+
+    if not _has_body_email_parameter(endpoint):
+        return None
+
+    if _has_path_signal(path, ("signup", "sign-up", "register", "create-account", "create-user")):
+        return "signup_flood"
+    if _has_path_signal(path, ("contact", "support", "lead", "leads", "waitlist", "newsletter", "demo", "quote")):
+        return "contact_form_flood"
+    if _has_path_signal(path, ("forgot", "reset-password", "password-reset")):
+        return "password_reset_flood"
+    if _has_path_signal(path, ("magic", "magic-link", "otp")):
+        return "magic_link_flood"
+    if _has_path_signal(path, ("auth/verify", "auth/resend", "resend-verification", "verification")):
         return "verification_resend_flood"
     return None
+
+
+def _has_flow_tag(tags: set[str], flow: str) -> bool:
+    return bool(tags & _FLOW_TAGS[flow])
+
+
+def _has_body_email_parameter(endpoint: Any) -> bool:
+    for parameter in getattr(endpoint, "parameters", []):
+        name = str(getattr(parameter, "name", "")).lower()
+        location = str(getattr(parameter, "location", "")).lower()
+        if name == "email" and location == "body":
+            return True
+    return False
+
+
+def _has_path_signal(path: str, signals: tuple[str, ...]) -> bool:
+    return any(signal in path for signal in signals)
 
 
 def _probe_candidate(
@@ -362,8 +398,6 @@ def _classify_response(status: int | None, headers: dict[str, str], body: str) -
         return _ProbeResult(status, lower_headers, body, accepted=False, ambiguous=False, protected=True, retry_after=retry_after)
 
     accepted_status = status in _ACCEPTED_STATUSES
-    if status == 204:
-        return _ProbeResult(status, lower_headers, body, accepted=True, ambiguous=False, protected=False, retry_after=None)
     body_acceptance = any(signal in body_lower for signal in _ACCEPTANCE_SIGNALS)
     accepted = bool(accepted_status and body_acceptance)
     ambiguous = bool(accepted_status and not accepted)
