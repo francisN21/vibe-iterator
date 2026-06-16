@@ -272,8 +272,8 @@ Phase 6 and later tightened the scanners around runtime proof instead of loose p
 
 Current validation snapshot for this branch:
 
-- `python -m pytest -q`: run before release
-- `python -m ruff check vibe_iterator tests`: passed
+- `python -m pytest -q`: 790 passed, 4 skipped
+- `python -m ruff check .`: passed
 - Scanner exposure matrix: 31 registered scanners, 31 preset-visible scanners, no missing config/server metadata/module mappings
 - Recent wheel build/install smoke passed, including installed `vibe-iterator --help`
 
@@ -651,7 +651,7 @@ Scanner documentation coverage is enforced by `docs/SCANNER_COVERAGE.md` and `py
 
 ## Status
 
-> **v0.1.0 -- API Intelligence, scan trace evidence, and smarter target-scoped crawler complete. 754 tests passing, 4 skipped.**
+> **v0.1.0 -- API Intelligence, scan trace evidence, smarter target-scoped crawler, and abuse protection probes complete. 790 tests passing, 4 skipped.**
 
 | Phase | What                                                                                                   | Status  |
 | ----- | ------------------------------------------------------------------------------------------------------ | ------- |
