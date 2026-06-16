@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from urllib.parse import urlparse
 
 import yaml
 from dotenv import load_dotenv
@@ -41,7 +43,7 @@ _DEFAULT_STAGES: dict[str, list[str]] = {
         "rls_bypass", "tier_escalation", "bucket_limits",
         "sql_injection", "xss_check", "api_exposure",
         "mass_assignment", "info_disclosure", "idor_check",
-        "http_method_tampering", "rate_limit_check", "open_redirect_check",
+        "http_method_tampering", "rate_limit_check", "abuse_rate_limit_check", "open_redirect_check",
         "path_traversal_check", "ssrf_check", "csrf_check", "graphql_check", "webhook_check",
         "websocket_check", "unsafe_payload_check", "file_upload_check",
         *_FIREBASE_SCANNERS,
@@ -50,7 +52,7 @@ _DEFAULT_STAGES: dict[str, list[str]] = {
         "cors_check", "data_leakage", "auth_check",
         "api_exposure", "api_key_exposure", "bucket_limits",
         "sql_injection", "mass_assignment", "info_disclosure",
-        "idor_check", "http_method_tampering", "rate_limit_check",
+        "idor_check", "http_method_tampering", "rate_limit_check", "abuse_rate_limit_check",
         *_FIREBASE_SCANNERS,
     ],
     "all": [
@@ -58,7 +60,7 @@ _DEFAULT_STAGES: dict[str, list[str]] = {
         "auth_check", "client_tampering", "sql_injection",
         "cors_check", "xss_check", "api_exposure", "api_key_exposure",
         "mass_assignment", "info_disclosure", "idor_check",
-        "http_method_tampering", "rate_limit_check", "open_redirect_check",
+        "http_method_tampering", "rate_limit_check", "abuse_rate_limit_check", "open_redirect_check",
         "path_traversal_check", "ssrf_check", "csrf_check", "graphql_check", "webhook_check",
         "websocket_check", "unsafe_payload_check", "file_upload_check",
         *_FIREBASE_SCANNERS,
@@ -96,6 +98,41 @@ class ScanTimingConfig:
     between_active_probes_ms: int = 500
     request_timeout_seconds: float = 8.0
     capture_network_idle_seconds: float = 2.0
+
+
+_ABUSE_RATE_LIMIT_MODES = {"auto", "off", "safe", "balanced", "aggressive"}
+
+
+@dataclass
+class AbuseRateLimitConfig:
+    """Controls rotating-email abuse workflow probes."""
+
+    mode: str = "auto"
+    max_attempts_safe: int = 2
+    max_attempts_balanced: int = 5
+    max_attempts_aggressive: int = 10
+    probe_email_domain: str = "vibe-iterator-test.invalid"
+    include_contact_forms: bool = True
+    include_signup: bool = True
+    include_password_reset: bool = True
+    include_magic_link: bool = True
+    include_verification_resend: bool = True
+    verify_post_signup_access: bool = True
+
+    def resolved_mode(self, target: str) -> str:
+        if self.mode != "auto":
+            return self.mode
+        return "balanced" if _is_local_or_private_target(target) else "safe"
+
+    def max_attempts_for_target(self, target: str) -> int:
+        mode = self.resolved_mode(target)
+        if mode == "off":
+            return 0
+        if mode == "safe":
+            return self.max_attempts_safe
+        if mode == "balanced":
+            return self.max_attempts_balanced
+        return self.max_attempts_aggressive
 
 
 _SCAN_TIMING_PROFILES: dict[str, ScanTimingConfig] = {
@@ -159,6 +196,9 @@ class Config:
     # Rate limit scanner
     rate_limit_deep_scan: bool = False
 
+    # Abuse workflow probes
+    abuse_rate_limit: AbuseRateLimitConfig = field(default_factory=AbuseRateLimitConfig)
+
     # API intelligence scanner foundation
     api_intelligence: ApiIntelligenceConfig = field(default_factory=ApiIntelligenceConfig)
 
@@ -220,6 +260,64 @@ def _load_scan_timing_config(yaml_data: dict) -> ScanTimingConfig:
     return scan_timing
 
 
+def _load_abuse_rate_limit_config(yaml_data: dict) -> AbuseRateLimitConfig:
+    raw = yaml_data.get("abuse_rate_limit", {})
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ConfigError("abuse_rate_limit must be a mapping.")
+
+    values: dict[str, object] = {}
+    if "mode" in raw:
+        values["mode"] = str(raw["mode"]).strip().lower()
+
+    int_fields = {
+        "max_attempts_safe",
+        "max_attempts_balanced",
+        "max_attempts_aggressive",
+    }
+    for key in int_fields:
+        if key in raw:
+            try:
+                values[key] = int(raw[key])
+            except (TypeError, ValueError) as exc:
+                raise ConfigError(f"abuse_rate_limit.{key} must be an integer.") from exc
+
+    bool_fields = {
+        "include_contact_forms",
+        "include_signup",
+        "include_password_reset",
+        "include_magic_link",
+        "include_verification_resend",
+        "verify_post_signup_access",
+    }
+    for key in bool_fields:
+        if key in raw:
+            if not isinstance(raw[key], bool):
+                raise ConfigError(f"abuse_rate_limit.{key} must be true or false.")
+            values[key] = raw[key]
+
+    if "probe_email_domain" in raw:
+        values["probe_email_domain"] = str(raw["probe_email_domain"]).strip()
+
+    config = AbuseRateLimitConfig(**values)
+    _validate_abuse_rate_limit_config(config)
+    return config
+
+
+def _validate_abuse_rate_limit_config(config: AbuseRateLimitConfig) -> None:
+    if config.mode not in _ABUSE_RATE_LIMIT_MODES:
+        raise ConfigError(
+            "abuse_rate_limit.mode must be one of: auto, off, safe, balanced, aggressive."
+        )
+    for key in ("max_attempts_safe", "max_attempts_balanced", "max_attempts_aggressive"):
+        value = getattr(config, key)
+        if value < 0:
+            raise ConfigError(f"abuse_rate_limit.{key} must be nonnegative.")
+    if not config.probe_email_domain or "@" in config.probe_email_domain:
+        raise ConfigError("abuse_rate_limit.probe_email_domain must be a domain name.")
+
+
 def _validate_scan_timing_config(scan_timing: ScanTimingConfig) -> None:
     nonnegative_values = {
         "page_load_wait_seconds": scan_timing.page_load_wait_seconds,
@@ -233,6 +331,17 @@ def _validate_scan_timing_config(scan_timing: ScanTimingConfig) -> None:
             raise ConfigError(f"scan_timing.{field_name} must be nonnegative.")
     if scan_timing.request_timeout_seconds <= 0:
         raise ConfigError("scan_timing.request_timeout_seconds must be greater than 0.")
+
+
+def _is_local_or_private_target(target: str) -> bool:
+    host = (urlparse(target).hostname or "").lower()
+    if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private
 
 
 def load_config(
@@ -330,6 +439,7 @@ def load_config(
     if scanner_timeout_seconds <= 0:
         raise ConfigError("scanner_timeout_seconds must be greater than 0.")
     scan_timing = _load_scan_timing_config(yaml_data)
+    abuse_rate_limit = _load_abuse_rate_limit_config(yaml_data)
 
     # ------------------------------------------------------------------ #
     # Spider                                                               #
@@ -449,6 +559,7 @@ def load_config(
         spider_max_pages=spider_max_pages,
         spider_max_depth=spider_max_depth,
         rate_limit_deep_scan=rate_limit_deep_scan,
+        abuse_rate_limit=abuse_rate_limit,
         api_intelligence=api_intelligence,
         backend_url=backend_url,
         results_dir=results_dir,

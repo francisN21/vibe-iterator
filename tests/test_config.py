@@ -405,6 +405,109 @@ def test_rate_limit_check_not_in_dev_stage(tmp_path):
     assert "rate_limit_check" not in cfg.scanners_for_stage("dev")
 
 
+def test_abuse_rate_limit_defaults_public_target_safe(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "VIBE_ITERATOR_TEST_EMAIL=t@e.com\n"
+        "VIBE_ITERATOR_TEST_PASSWORD=pw\n"
+        "VIBE_ITERATOR_TARGET=https://example.com\n",
+        encoding="utf-8",
+    )
+
+    cfg = load_config(env_path=str(env))
+
+    assert cfg.abuse_rate_limit.mode == "auto"
+    assert cfg.abuse_rate_limit.resolved_mode("https://example.com") == "safe"
+    assert cfg.abuse_rate_limit.max_attempts_for_target("https://example.com") == 2
+
+
+def test_abuse_rate_limit_defaults_local_target_balanced(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "VIBE_ITERATOR_TEST_EMAIL=t@e.com\n"
+        "VIBE_ITERATOR_TEST_PASSWORD=pw\n"
+        "VIBE_ITERATOR_TARGET=http://localhost:3000\n",
+        encoding="utf-8",
+    )
+
+    cfg = load_config(env_path=str(env))
+
+    assert cfg.abuse_rate_limit.resolved_mode("http://localhost:3000") == "balanced"
+    assert cfg.abuse_rate_limit.max_attempts_for_target("http://localhost:3000") == 5
+
+
+def test_abuse_rate_limit_loaded_from_yaml(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "VIBE_ITERATOR_TEST_EMAIL=t@e.com\n"
+        "VIBE_ITERATOR_TEST_PASSWORD=pw\n"
+        "VIBE_ITERATOR_TARGET=http://localhost:3000\n",
+        encoding="utf-8",
+    )
+    yaml_file = tmp_path / "vibe-iterator.config.yaml"
+    yaml_file.write_text(
+        """
+abuse_rate_limit:
+  mode: aggressive
+  max_attempts_safe: 3
+  max_attempts_balanced: 6
+  max_attempts_aggressive: 11
+  probe_email_domain: example.test
+  include_contact_forms: false
+  include_signup: true
+  include_password_reset: false
+  include_magic_link: true
+  include_verification_resend: false
+  verify_post_signup_access: false
+""",
+        encoding="utf-8",
+    )
+
+    cfg = load_config(env_path=str(env), yaml_path=str(yaml_file))
+
+    assert cfg.abuse_rate_limit.mode == "aggressive"
+    assert cfg.abuse_rate_limit.max_attempts_for_target("http://localhost:3000") == 11
+    assert cfg.abuse_rate_limit.probe_email_domain == "example.test"
+    assert cfg.abuse_rate_limit.include_contact_forms is False
+    assert cfg.abuse_rate_limit.include_signup is True
+    assert cfg.abuse_rate_limit.include_password_reset is False
+    assert cfg.abuse_rate_limit.include_magic_link is True
+    assert cfg.abuse_rate_limit.include_verification_resend is False
+    assert cfg.abuse_rate_limit.verify_post_signup_access is False
+
+
+def test_abuse_rate_limit_rejects_invalid_mode(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "VIBE_ITERATOR_TEST_EMAIL=t@e.com\n"
+        "VIBE_ITERATOR_TEST_PASSWORD=pw\n"
+        "VIBE_ITERATOR_TARGET=http://localhost:3000\n",
+        encoding="utf-8",
+    )
+    yaml_file = tmp_path / "vibe-iterator.config.yaml"
+    yaml_file.write_text("abuse_rate_limit:\n  mode: reckless\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="abuse_rate_limit.mode"):
+        load_config(env_path=str(env), yaml_path=str(yaml_file))
+
+
+def test_abuse_rate_limit_check_stage_membership(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "VIBE_ITERATOR_TEST_EMAIL=t@e.com\n"
+        "VIBE_ITERATOR_TEST_PASSWORD=pw\n"
+        "VIBE_ITERATOR_TARGET=http://localhost:3000\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(env_path=str(env))
+
+    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("dev")
+    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("safe-live")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("pre-deploy")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("post-deploy")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("all")
+
+
 # --------------------------------------------------------------------------- #
 # API intelligence config                                                       #
 # --------------------------------------------------------------------------- #
