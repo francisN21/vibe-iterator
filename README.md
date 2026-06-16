@@ -592,6 +592,8 @@ Contributions are very welcome! Whether it's a new scanner, a vulnerability patt
 
 See `docs/ADDING_SCANNERS.md` for the full guide.
 
+Scanner documentation coverage is enforced by `docs/SCANNER_COVERAGE.md` and `python scripts/check_scanner_exposure.py`. New scanners must be registered, exposed in presets/dashboard metadata, and documented in that coverage map before the scanner exposure gate passes.
+
 ---
 
 ## Status
