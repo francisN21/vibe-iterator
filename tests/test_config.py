@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 from vibe_iterator.config import (
     _DEFAULT_STAGES,
@@ -12,6 +14,7 @@ from vibe_iterator.config import (
     ConfigError,
     load_config,
 )
+from vibe_iterator.discovery_memory import DISCOVERY_MEMORY_NAME, target_pair_key
 
 # --------------------------------------------------------------------------- #
 # Priority resolution                                                          #
@@ -411,9 +414,92 @@ def test_api_intelligence_defaults(tmp_path, monkeypatch):
     cfg_path.write_text("target: http://localhost:3000\npages: ['/']\n", encoding="utf-8")
     monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
     monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
-    cfg = load_config(yaml_path=cfg_path)
+    cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
     assert cfg.api_intelligence.mode == "auto"
     assert cfg.api_intelligence.max_route_candidates == 200
+
+
+def test_discovery_memory_merges_only_matching_target_pair(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "vibe-iterator.config.yaml"
+    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
+    matching_key = target_pair_key("https://determinext.com", "https://api.determinext.com")
+    other_key = target_pair_key(
+        "https://sharkyspestcontrolbayarea.com",
+        "https://api.sharkyspestcontrolbayarea.com",
+    )
+    (tmp_path / DISCOVERY_MEMORY_NAME).write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "targets": {
+                    matching_key: {
+                        "frontend_url": "https://determinext.com",
+                        "backend_url": "https://api.determinext.com",
+                        "pages": ["/billing", "/admin"],
+                        "api_endpoints": [],
+                    },
+                    other_key: {
+                        "frontend_url": "https://sharkyspestcontrolbayarea.com",
+                        "backend_url": "https://api.sharkyspestcontrolbayarea.com",
+                        "pages": ["/pest-control", "/termite"],
+                        "api_endpoints": [],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("VIBE_ITERATOR_TARGET", raising=False)
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_BACKEND_URL", "https://api.determinext.com")
+
+    cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
+
+    assert "/billing" in cfg.pages
+    assert "/admin" in cfg.pages
+    assert "/pest-control" not in cfg.pages
+    assert "/termite" not in cfg.pages
+
+
+def test_unscoped_legacy_sidecar_is_ignored_by_config(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "vibe-iterator.config.yaml"
+    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
+    (tmp_path / "vibe-iterator.discovered.yaml").write_text(
+        yaml.safe_dump({"pages": ["/stale-from-other-app"]}),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("VIBE_ITERATOR_TARGET", raising=False)
+    monkeypatch.delenv("VIBE_ITERATOR_BACKEND_URL", raising=False)
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+
+    cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
+
+    assert "/stale-from-other-app" not in cfg.pages
+
+
+def test_matching_legacy_sidecar_is_still_merged(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "vibe-iterator.config.yaml"
+    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
+    (tmp_path / "vibe-iterator.discovered.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "target": "https://determinext.com",
+                "backend_url": "https://api.determinext.com",
+                "pages": ["/legacy-match"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("VIBE_ITERATOR_TARGET", raising=False)
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_BACKEND_URL", "https://api.determinext.com")
+
+    cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
+
+    assert "/legacy-match" in cfg.pages
 
 
 def test_api_intelligence_yaml_overrides(tmp_path, monkeypatch):

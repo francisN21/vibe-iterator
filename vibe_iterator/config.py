@@ -10,6 +10,10 @@ import yaml
 from dotenv import load_dotenv
 
 from vibe_iterator.api_inventory import ApiIntelligenceConfig
+from vibe_iterator.discovery_memory import (
+    load_discovery_memory_entry,
+    load_matching_legacy_sidecar,
+)
 
 # Default stage → scanner mapping (mirrors vibe-iterator.config.yaml)
 _FIREBASE_SCANNERS: list[str] = [
@@ -385,22 +389,16 @@ def load_config(
         pages_raw = _DEFAULT_PAGES
     pages: list[str] = [str(p) for p in pages_raw]
 
-    # Merge sidecar discovered pages (vibe-iterator.discovered.yaml beside config)
-    _sidecar_path = yaml_file.parent / "vibe-iterator.discovered.yaml"
-    if _sidecar_path.exists():
-        try:
-            with _sidecar_path.open(encoding="utf-8") as _fh:
-                _sidecar_data = yaml.safe_load(_fh) or {}
-            _sidecar_pages = _sidecar_data.get("pages", [])
-            if isinstance(_sidecar_pages, list):
-                _existing = set(pages)
-                for _p in _sidecar_pages:
-                    _p = str(_p)
-                    if _p not in _existing:
-                        pages.append(_p)
-                        _existing.add(_p)
-        except Exception:
-            pass  # sidecar load failure is non-fatal
+    # Merge only discovery pages saved for this frontend/backend app pair.
+    discovered_entry = load_discovery_memory_entry(yaml_file.parent, target, backend_url)
+    if discovered_entry is None:
+        discovered_entry = load_matching_legacy_sidecar(yaml_file.parent, target, backend_url)
+    if discovered_entry is not None:
+        _existing = set(pages)
+        for _p in discovered_entry.pages:
+            if _p not in _existing:
+                pages.append(_p)
+                _existing.add(_p)
 
     # ------------------------------------------------------------------ #
     # Stages                                                              #

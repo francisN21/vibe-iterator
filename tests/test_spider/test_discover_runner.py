@@ -2,11 +2,13 @@
 """Tests for discover_runner.py — mocks all spider components, no browser."""
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from vibe_iterator.api_inventory import ApiEndpoint, ApiIntelligenceConfig, ApiInventory
+from vibe_iterator.discovery_memory import DISCOVERY_MEMORY_NAME, target_pair_key
 from vibe_iterator.engine.discover_runner import (
     DiscoveryResult,
     _write_sidecar,
@@ -22,6 +24,7 @@ def _cfg(max_pages: int = 30, max_depth: int = 3) -> MagicMock:
     c.spider_max_pages = max_pages
     c.spider_max_depth = max_depth
     c.api_intelligence = ApiIntelligenceConfig(mode="safe")
+    c.backend_url = None
     return c
 
 
@@ -45,6 +48,38 @@ def test_sidecar_written():
         tmp_path = Path(tmp)
         _run(_cfg(), tmp_path, sitemap=["/about"], dom=["/contact"], api=["GET /api/users"])
         assert (tmp_path / "vibe-iterator.discovered.yaml").exists()
+
+
+def test_discovery_memory_written_by_target_pair():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        cfg = _cfg()
+        cfg.target = "https://determinext.com"
+        cfg.backend_url = "https://api.determinext.com"
+
+        _run(cfg, tmp_path, sitemap=["/about"], dom=["/dashboard"], api=["GET /api/users"])
+
+        memory_path = tmp_path / DISCOVERY_MEMORY_NAME
+        assert memory_path.exists()
+        memory = json.loads(memory_path.read_text(encoding="utf-8"))
+        key = target_pair_key("https://determinext.com", "https://api.determinext.com")
+        assert key in memory["targets"]
+        assert memory["targets"][key]["pages"] == ["/about", "/dashboard"]
+        assert memory["targets"][key]["api_endpoints"] == ["GET /api/users"]
+
+
+def test_sidecar_includes_target_pair_metadata():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        cfg = _cfg()
+        cfg.target = "https://determinext.com"
+        cfg.backend_url = "https://api.determinext.com"
+
+        _run(cfg, tmp_path, sitemap=["/about"])
+
+        data = (tmp_path / "vibe-iterator.discovered.yaml").read_text(encoding="utf-8")
+        assert "target: https://determinext.com" in data
+        assert "backend_url: https://api.determinext.com" in data
 
 
 def test_pages_merged_and_sorted():
