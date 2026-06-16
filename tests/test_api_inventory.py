@@ -578,6 +578,72 @@ def test_build_inventory_tags_risk_categories() -> None:
     assert {"graphql", "admin", "webhook", "upload", "redirect", "file", "ssrf"} <= tags
 
 
+def test_api_inventory_tags_signup_contact_and_email_flows() -> None:
+    net = MagicMock()
+    net.get_requests.return_value = [
+        _req(
+            "http://localhost:3000/api/auth/signup",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            post_data='{"email":"a@example.com","password":"pw"}',
+            status_code=200,
+        ),
+        _req(
+            "http://localhost:3000/api/contact",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            post_data='{"email":"a@example.com","message":"hello"}',
+            status_code=200,
+        ),
+        _req(
+            "http://localhost:3000/api/auth/forgot-password",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            post_data='{"email":"a@example.com"}',
+            status_code=200,
+        ),
+    ]
+
+    inv = build_inventory_from_network(net, "http://localhost:3000", "auto", "safe")
+    by_path = {endpoint.path: set(endpoint.risk_tags) for endpoint in inv.endpoints}
+
+    assert {"auth", "signup", "email_sending", "state_changing"}.issubset(by_path["/api/auth/signup"])
+    assert {"contact", "lead", "email_sending", "state_changing"}.issubset(by_path["/api/contact"])
+    assert {"auth", "password_reset", "email_sending", "state_changing"}.issubset(
+        by_path["/api/auth/forgot-password"]
+    )
+
+
+def test_api_inventory_tags_verification_and_magic_link_flows() -> None:
+    net = MagicMock()
+    net.get_requests.return_value = [
+        _req(
+            "http://localhost:3000/api/auth/magic-link",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            post_data='{"email":"a@example.com"}',
+            status_code=200,
+        ),
+        _req(
+            "http://localhost:3000/api/auth/resend-verification",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            post_data='{"email":"a@example.com"}',
+            status_code=200,
+        ),
+    ]
+
+    inv = build_inventory_from_network(net, "http://localhost:3000", "auto", "safe")
+    by_path = {endpoint.path: set(endpoint.risk_tags) for endpoint in inv.endpoints}
+
+    assert {"auth", "magic_link", "email_sending", "state_changing"}.issubset(
+        by_path["/api/auth/magic-link"]
+    )
+    assert {"auth", "verification", "email_sending", "state_changing"}.issubset(
+        by_path["/api/auth/resend-verification"]
+    )
+
+
 def test_build_inventory_file_risk_tag_is_token_aware() -> None:
     net = MagicMock()
     net.get_requests.return_value = [

@@ -64,6 +64,29 @@ _RISK_KEYWORDS = {
     "upload": ("upload", "uploads"),
     "webhook": ("webhook", "webhooks"),
     "admin": ("admin",),
+    "auth": ("auth", "login", "logout", "signup", "register", "reset", "forgot", "magic", "otp", "verify", "verification", "resend"),
+    "signup": ("signup", "register", "createaccount", "createuser"),
+    "contact": ("contact", "support", "message"),
+    "lead": ("lead", "leads", "waitlist", "newsletter", "demo", "quote", "contact"),
+    "password_reset": ("reset", "forgot", "passwordreset"),
+    "magic_link": ("magic", "magiclink", "otp"),
+    "verification": ("verify", "verification", "resend"),
+    "email_sending": (
+        "email",
+        "mail",
+        "contact",
+        "support",
+        "message",
+        "reset",
+        "forgot",
+        "magic",
+        "otp",
+        "verify",
+        "verification",
+        "resend",
+        "signup",
+        "register",
+    ),
     "redirect": ("redirect", "return", "next", "callback"),
     "file": ("file", "files", "filename", "path", "download"),
     "ssrf": ("url", "uri", "endpoint", "host", "callback", "webhook"),
@@ -749,7 +772,11 @@ def _risk_tags(path: str, method: str, parameters: list[ApiParameter]) -> list[s
 def _risk_tokens(path: str, parameter_names: list[str]) -> set[str]:
     tokens = set()
     for value in [path, *parameter_names]:
-        tokens.update(token for token in re.split(r"[^A-Za-z0-9]+", value.lower()) if token)
+        lowered = value.lower()
+        tokens.update(token for token in re.split(r"[^A-Za-z0-9]+", lowered) if token)
+        compact = re.sub(r"[^A-Za-z0-9]+", "", lowered)
+        if compact:
+            tokens.add(compact)
     return tokens
 
 
