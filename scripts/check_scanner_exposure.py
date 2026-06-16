@@ -16,6 +16,8 @@ from vibe_iterator.config import _DEFAULT_STAGES, _VALID_SCANNER_NAMES  # noqa: 
 from vibe_iterator.engine.runner import _SCANNER_MODULE_MAP  # noqa: E402
 from vibe_iterator.server.routes import _SCANNER_META  # noqa: E402
 
+SCANNER_COVERAGE_DOC = ROOT / "docs" / "SCANNER_COVERAGE.md"
+
 REQUIRED_META_FIELDS = {
     "label",
     "category",
@@ -32,6 +34,7 @@ VALID_RISK_LEVELS = {"low", "medium", "high"}
 
 def build_report() -> dict[str, Any]:
     registered = set(_SCANNER_MODULE_MAP)
+    documented = _documented_scanners()
     preset_names = {
         scanner_name
         for scanner_names in _DEFAULT_STAGES.values()
@@ -47,6 +50,8 @@ def build_report() -> dict[str, Any]:
         "valid_without_preset": sorted(set(_VALID_SCANNER_NAMES) - preset_names),
         "missing_meta": sorted(registered - set(_SCANNER_META)),
         "meta_without_module": sorted(set(_SCANNER_META) - registered),
+        "missing_docs": sorted(registered - documented),
+        "docs_without_module": sorted(documented - registered),
         "metadata_gaps": {},
         "metadata_mismatches": {},
         "import_errors": {},
@@ -94,11 +99,25 @@ def report_has_failures(report: dict[str, Any]) -> bool:
         "valid_without_preset",
         "missing_meta",
         "meta_without_module",
+        "missing_docs",
+        "docs_without_module",
         "metadata_gaps",
         "metadata_mismatches",
         "import_errors",
     ]
     return any(report[key] for key in failure_keys)
+
+
+def _documented_scanners() -> set[str]:
+    if not SCANNER_COVERAGE_DOC.exists():
+        return set()
+    documented: set[str] = set()
+    for line in SCANNER_COVERAGE_DOC.read_text(encoding="utf-8").splitlines():
+        if line.startswith("### `"):
+            scanner_name = line.split("`", 2)[1].strip()
+            if scanner_name:
+                documented.add(scanner_name)
+    return documented
 
 
 def main() -> int:

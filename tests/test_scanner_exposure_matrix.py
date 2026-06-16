@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from scripts.check_scanner_exposure import _documented_scanners
 from vibe_iterator.config import _DEFAULT_STAGES, _VALID_SCANNER_NAMES
 from vibe_iterator.engine.runner import _SCANNER_MODULE_MAP
 from vibe_iterator.server.routes import _SCANNER_META
@@ -59,6 +60,14 @@ def test_scanner_metadata_has_dashboard_risk_fields() -> None:
         assert meta["risk_level"] in VALID_RISK_LEVELS, scanner_name
         assert isinstance(meta["est_seconds"], int), scanner_name
         assert meta["est_seconds"] > 0, scanner_name
+
+
+def test_every_registered_scanner_has_docs_coverage() -> None:
+    documented = _documented_scanners()
+    registered = set(_SCANNER_MODULE_MAP)
+
+    assert registered - documented == set()
+    assert documented - registered == set()
 
 
 def test_scanner_exposure_script_passes() -> None:

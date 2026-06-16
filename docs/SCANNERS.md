@@ -146,6 +146,8 @@ Not a scanner — a module of helper functions used by `rls_bypass`, `tier_escal
 
 ## Scanner Registry
 
+For the product-facing scanner coverage map and automated documentation gate, see `docs/SCANNER_COVERAGE.md`. New scanners must be listed there with a scanner-id heading before `scripts/check_scanner_exposure.py` passes.
+
 | Scanner | Category | Stages | `requires_stack` | `requires_second_account` | Phase |
 |---------|----------|--------|-----------------|--------------------------|-------|
 | `data_leakage` | Data Leakage | dev, pre-deploy, post-deploy | `["any"]` | `False` | 2 |
