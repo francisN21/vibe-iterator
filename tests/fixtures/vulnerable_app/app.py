@@ -19,6 +19,10 @@ Vulnerabilities baked in (all deliberate, local-only):
   - /api/tier/structured — structured tier proof response
   - /api/tier/text-copy — unrelated premium text negative control
   - /api/tier/rpc-error — RPC error text negative control
+  - /api/abuse/signup-open — signup abuse endpoint with no rotating-email throttle
+  - /api/abuse/signup-rate-limited — signup abuse endpoint with 429 negative control
+  - /api/abuse/contact-open — contact abuse endpoint with no rotating-email throttle
+  - /api/abuse/contact-rate-limited — contact abuse endpoint with 429 negative control
   - /storage/v1/object/... — Supabase-shaped storage edge routes
   - All responses   — no X-Content-Type-Options, no X-Frame-Options, no CSP
 """
@@ -302,6 +306,34 @@ class VulnerableHandler(BaseHTTPRequestHandler):
                 self.send_header("Retry-After", "30")
                 self.end_headers()
                 self.wfile.write(data)
+
+        elif path == "/api/abuse/signup-open":
+            try:
+                submitted = json.loads(body_bytes.decode("utf-8"))
+            except Exception:
+                submitted = {}
+            self._respond_json(201, {"registered": True, "created": True, "email": submitted.get("email")})
+
+        elif path == "/api/abuse/signup-rate-limited":
+            _attempt_counts[path] = _attempt_counts.get(path, 0) + 1
+            if _attempt_counts[path] >= 3:
+                self._respond_json(429, {"error": "too many signup attempts"}, extra_headers={"Retry-After": "60"})
+            else:
+                self._respond_json(201, {"registered": True, "created": True})
+
+        elif path == "/api/abuse/contact-open":
+            try:
+                submitted = json.loads(body_bytes.decode("utf-8"))
+            except Exception:
+                submitted = {}
+            self._respond_json(202, {"submitted": True, "received": True, "email": submitted.get("email")})
+
+        elif path == "/api/abuse/contact-rate-limited":
+            _attempt_counts[path] = _attempt_counts.get(path, 0) + 1
+            if _attempt_counts[path] >= 3:
+                self._respond_json(429, {"error": "too many contact submissions"}, extra_headers={"Retry-After": "60"})
+            else:
+                self._respond_json(202, {"submitted": True, "received": True})
 
         elif path.startswith("/storage/v1/object/dry-run/"):
             self._respond_json(200, {"dry_run": True, "accepted": False})
