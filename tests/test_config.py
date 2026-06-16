@@ -491,23 +491,6 @@ def test_abuse_rate_limit_rejects_invalid_mode(tmp_path):
         load_config(env_path=str(env), yaml_path=str(yaml_file))
 
 
-def test_abuse_rate_limit_check_stage_membership(tmp_path):
-    env = tmp_path / ".env"
-    env.write_text(
-        "VIBE_ITERATOR_TEST_EMAIL=t@e.com\n"
-        "VIBE_ITERATOR_TEST_PASSWORD=pw\n"
-        "VIBE_ITERATOR_TARGET=http://localhost:3000\n",
-        encoding="utf-8",
-    )
-    cfg = load_config(env_path=str(env))
-
-    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("dev")
-    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("safe-live")
-    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("pre-deploy")
-    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("post-deploy")
-    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("all")
-
-
 # --------------------------------------------------------------------------- #
 # API intelligence config                                                       #
 # --------------------------------------------------------------------------- #

@@ -128,21 +128,6 @@ def test_abuse_rate_limit_rejects_invalid_mode(tmp_path):
         load_config(env_path=str(env), yaml_path=str(yaml_file))
 
 
-def test_abuse_rate_limit_check_stage_membership(tmp_path):
-    env = tmp_path / ".env"
-    env.write_text(
-        "VIBE_ITERATOR_TEST_EMAIL=t@e.com\n"
-        "VIBE_ITERATOR_TEST_PASSWORD=pw\n"
-        "VIBE_ITERATOR_TARGET=http://localhost:3000\n",
-        encoding="utf-8",
-    )
-    cfg = load_config(env_path=str(env))
-
-    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("dev")
-    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("safe-live")
-    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("pre-deploy")
-    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("post-deploy")
-    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("all")
 ```
 
 - [ ] **Step 2: Run the failing tests**
@@ -153,7 +138,7 @@ Run:
 python -m pytest tests/test_config.py -q
 ```
 
-Expected: tests fail because `Config.abuse_rate_limit` and the scanner stage membership do not exist yet.
+Expected: tests fail because `Config.abuse_rate_limit` does not exist yet.
 
 - [ ] **Step 3: Add the config model**
 
@@ -298,11 +283,7 @@ and:
         abuse_rate_limit=abuse_rate_limit,
 ```
 
-- [ ] **Step 5: Add scanner to default stages**
-
-In `_DEFAULT_STAGES`, add `"abuse_rate_limit_check"` after `"rate_limit_check"` in `pre-deploy`, `post-deploy`, and `all`. Do not add it to `dev` or `safe-live`.
-
-- [ ] **Step 6: Run tests and commit**
+- [ ] **Step 5: Run tests and commit**
 
 Run:
 
@@ -1278,8 +1259,10 @@ git commit -m "test: prove rotating email abuse checks"
 ### Task 5: Registration, Server Metadata, And Route Override
 
 **Files:**
+- Modify: `vibe_iterator/config.py`
 - Modify: `vibe_iterator/engine/runner.py`
 - Modify: `vibe_iterator/server/routes.py`
+- Test: `tests/test_config.py`
 - Test: `tests/test_scanner_exposure_matrix.py`
 - Test: `tests/test_server/test_routes.py`
 
@@ -1328,7 +1311,27 @@ async def test_start_scan_rejects_invalid_abuse_rate_limit_mode() -> None:
 
     assert r.status_code == 400
     assert "abuse_rate_limit_mode" in r.json()["detail"]
-    MockRunner.assert_not_called()
+MockRunner.assert_not_called()
+```
+
+Also add this config-stage test near the abuse rate limit config tests in `tests/test_config.py`:
+
+```python
+def test_abuse_rate_limit_check_stage_membership_after_registration(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "VIBE_ITERATOR_TEST_EMAIL=t@e.com\n"
+        "VIBE_ITERATOR_TEST_PASSWORD=pw\n"
+        "VIBE_ITERATOR_TARGET=http://localhost:3000\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(env_path=str(env))
+
+    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("dev")
+    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("safe-live")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("pre-deploy")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("post-deploy")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("all")
 ```
 
 If `_make_config()` lacks `abuse_rate_limit`, add:
@@ -1343,9 +1346,10 @@ Run:
 
 ```powershell
 python -m pytest tests/test_server/test_routes.py::test_start_scan_accepts_abuse_rate_limit_mode_override tests/test_server/test_routes.py::test_start_scan_rejects_invalid_abuse_rate_limit_mode -q
+python -m pytest tests/test_config.py::test_abuse_rate_limit_check_stage_membership_after_registration -q
 ```
 
-Expected: route model ignores or rejects the new field because it is not wired yet.
+Expected: route model ignores or rejects the new field because it is not wired yet, and the stage membership test fails because the scanner is not in presets yet.
 
 - [ ] **Step 3: Register scanner**
 
@@ -1355,7 +1359,9 @@ In `vibe_iterator/engine/runner.py`, add to `_SCANNER_MODULE_MAP` after `rate_li
     "abuse_rate_limit_check": "vibe_iterator.scanners.abuse_rate_limit_check",
 ```
 
-- [ ] **Step 4: Add server metadata**
+- [ ] **Step 4: Add scanner to default stages and server metadata**
+
+In `vibe_iterator/config.py`, add `"abuse_rate_limit_check"` after `"rate_limit_check"` in `pre-deploy`, `post-deploy`, and `all`. Do not add it to `dev` or `safe-live`.
 
 In `vibe_iterator/server/routes.py`, add:
 
@@ -1407,14 +1413,14 @@ Run:
 python -m pytest tests/test_server/test_routes.py tests/test_scanner_exposure_matrix.py -q
 ```
 
-Expected: exposure tests may fail until docs coverage is added in Task 7. Route tests should pass.
+Expected: exposure tests may fail until docs coverage is added in Task 7. Route and config tests should pass.
 
 - [ ] **Step 6: Commit route registration**
 
 Commit only code and route tests:
 
 ```powershell
-git add vibe_iterator/engine/runner.py vibe_iterator/server/routes.py tests/test_server/test_routes.py
+git add vibe_iterator/config.py vibe_iterator/engine/runner.py vibe_iterator/server/routes.py tests/test_config.py tests/test_server/test_routes.py
 git commit -m "feat: register abuse rate limit scanner"
 ```
 
