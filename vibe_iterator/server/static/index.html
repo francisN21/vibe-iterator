@@ -57,6 +57,22 @@
       <div class="api-intel-warning hidden" id="api-intel-warning">
         Aggressive sends extra HTTP requests beyond normal browsing and may trigger logs, rate limits, analytics events, emails, audit alerts, or WAF rules. Use only on localhost, staging, or authorized targets.
       </div>
+      <div class="api-intel-control abuse-rate-limit-control">
+        <label for="abuse-rate-limit-mode">Abuse Protection Probes</label>
+        <select id="abuse-rate-limit-mode" class="api-intel-select">
+          <option value="auto" selected>auto</option>
+          <option value="off">off</option>
+          <option value="safe">safe</option>
+          <option value="balanced">balanced</option>
+          <option value="aggressive">aggressive</option>
+        </select>
+      </div>
+      <p class="control-hint">
+        Tests whether signup, contact, reset, and email-sending endpoints can be abused by changing email addresses.
+      </p>
+      <div class="api-intel-warning hidden" id="abuse-rate-limit-warning">
+        Aggressive mode may create test accounts or send test form submissions. Use it only on apps you own or have permission to test.
+      </div>
       <div class="api-intel-control scan-timing-control">
         <label for="scan-timing-profile">Scan pacing</label>
         <select id="scan-timing-profile" class="api-intel-select">

@@ -442,6 +442,10 @@ code, pre { font-family: var(--font-mono); }
   line-height: 1.55;
 }
 
+.abuse-rate-limit-control {
+  margin-top: 0.75rem;
+}
+
 .scan-timing-control {
   padding-top: 0.5rem;
   padding-bottom: 0.25rem;

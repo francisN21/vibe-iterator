@@ -41,6 +41,16 @@ def test_dashboard_has_scan_timing_selector() -> None:
     assert "trace_event" in app_js
 
 
+def test_dashboard_has_abuse_rate_limit_selector() -> None:
+    index = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="abuse-rate-limit-mode"' in index
+    assert "abuse_rate_limit_mode" in app_js
+    assert "updateAbuseRateLimitWarning" in app_js
+    assert "Aggressive mode may create test accounts or send test form submissions" in index
+
+
 def test_results_page_has_trace_sections() -> None:
     results = (STATIC_DIR / "results.html").read_text(encoding="utf-8")
     app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")

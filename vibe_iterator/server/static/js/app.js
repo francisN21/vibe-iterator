@@ -84,10 +84,20 @@ async function initHomePage() {
     apiIntelMode.addEventListener('change', updateApiIntelligenceWarning);
     updateApiIntelligenceWarning();
   }
+
+  const abuseRateLimitMode = document.getElementById('abuse-rate-limit-mode');
+  if (abuseRateLimitMode) {
+    abuseRateLimitMode.addEventListener('change', updateAbuseRateLimitWarning);
+    updateAbuseRateLimitWarning();
+  }
 }
 
 function getApiIntelligenceMode() {
   return document.getElementById('api-intel-mode')?.value || 'auto';
+}
+
+function getAbuseRateLimitMode() {
+  return document.getElementById('abuse-rate-limit-mode')?.value || 'auto';
 }
 
 function getScanTimingProfile() {
@@ -98,6 +108,12 @@ function updateApiIntelligenceWarning() {
   const warning = document.getElementById('api-intel-warning');
   if (!warning) return;
   warning.classList.toggle('hidden', getApiIntelligenceMode() !== 'aggressive');
+}
+
+function updateAbuseRateLimitWarning() {
+  const warning = document.getElementById('abuse-rate-limit-warning');
+  if (!warning) return;
+  warning.classList.toggle('hidden', getAbuseRateLimitMode() !== 'aggressive');
 }
 
 function renderHomeConfig(cfg) {
@@ -314,6 +330,7 @@ async function onStartScan() {
         stage: _selectedStage,
         scanner_overrides: overrides,
         api_intelligence_mode: getApiIntelligenceMode(),
+        abuse_rate_limit_mode: getAbuseRateLimitMode(),
         scan_timing_profile: getScanTimingProfile(),
       }),
     });
@@ -346,6 +363,7 @@ async function startDiscovery() {
       body: JSON.stringify({
         stage: 'discover',
         api_intelligence_mode: getApiIntelligenceMode(),
+        abuse_rate_limit_mode: getAbuseRateLimitMode(),
         scan_timing_profile: getScanTimingProfile(),
       }),
     });
@@ -408,6 +426,7 @@ async function startFirebaseScan() {
         stage: 'firebase',
         scanner_overrides: overrides,
         api_intelligence_mode: getApiIntelligenceMode(),
+        abuse_rate_limit_mode: getAbuseRateLimitMode(),
         scan_timing_profile: getScanTimingProfile(),
       }),
     });
