@@ -1,5 +1,5 @@
 # tests/test_config_sidecar.py
-"""Test that load_config merges vibe-iterator.discovered.yaml into config.pages."""
+"""Test target-matched legacy sidecar merging into config.pages."""
 from __future__ import annotations
 
 import os
@@ -27,6 +27,7 @@ def test_sidecar_pages_merged_into_config():
         })
         # Write sidecar with extra pages
         _write_yaml(tmp_path / "vibe-iterator.discovered.yaml", {
+            "target": "http://localhost:3000",
             "pages": ["/about", "/admin"],
             "api_endpoints": ["GET /api/users"],
             "discovered_at": "2026-01-01T00:00:00Z",
@@ -35,8 +36,11 @@ def test_sidecar_pages_merged_into_config():
             "VIBE_ITERATOR_TEST_EMAIL": "test@example.com",
             "VIBE_ITERATOR_TEST_PASSWORD": "password123",
         }
-        with patch.dict(os.environ, env):
-            cfg = load_config(yaml_path=tmp_path / "vibe-iterator.config.yaml")
+        with patch.dict(os.environ, env, clear=True):
+            cfg = load_config(
+                yaml_path=tmp_path / "vibe-iterator.config.yaml",
+                env_path=tmp_path / ".missing.env",
+            )
         assert "/about" in cfg.pages
         assert "/admin" in cfg.pages
         assert "/" in cfg.pages
@@ -54,8 +58,11 @@ def test_no_sidecar_leaves_pages_unchanged():
             "VIBE_ITERATOR_TEST_EMAIL": "test@example.com",
             "VIBE_ITERATOR_TEST_PASSWORD": "password123",
         }
-        with patch.dict(os.environ, env):
-            cfg = load_config(yaml_path=tmp_path / "vibe-iterator.config.yaml")
+        with patch.dict(os.environ, env, clear=True):
+            cfg = load_config(
+                yaml_path=tmp_path / "vibe-iterator.config.yaml",
+                env_path=tmp_path / ".missing.env",
+            )
         assert cfg.pages == ["/", "/login"]
 
 
@@ -67,6 +74,7 @@ def test_sidecar_does_not_duplicate_existing_pages():
             "pages": ["/", "/login"],
         })
         _write_yaml(tmp_path / "vibe-iterator.discovered.yaml", {
+            "target": "http://localhost:3000",
             "pages": ["/", "/about"],   # "/" already in config
             "api_endpoints": [],
             "discovered_at": "2026-01-01T00:00:00Z",
@@ -75,7 +83,10 @@ def test_sidecar_does_not_duplicate_existing_pages():
             "VIBE_ITERATOR_TEST_EMAIL": "test@example.com",
             "VIBE_ITERATOR_TEST_PASSWORD": "password123",
         }
-        with patch.dict(os.environ, env):
-            cfg = load_config(yaml_path=tmp_path / "vibe-iterator.config.yaml")
+        with patch.dict(os.environ, env, clear=True):
+            cfg = load_config(
+                yaml_path=tmp_path / "vibe-iterator.config.yaml",
+                env_path=tmp_path / ".missing.env",
+            )
         assert cfg.pages.count("/") == 1  # no duplicate
         assert "/about" in cfg.pages
