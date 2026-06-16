@@ -38,6 +38,45 @@ def _mock_session(pages: dict[str, list[str]]) -> MagicMock:
     return session
 
 
+def _mock_rich_session(pages: dict[str, dict[str, list[str]]]) -> MagicMock:
+    """Build a mock BrowserSession with anchors, forms, and SPA route attributes."""
+    visited_urls: list[str] = []
+
+    def _get(url: str) -> None:
+        visited_urls.append(url)
+
+    def _find_elements(by, selector):
+        if not visited_urls:
+            return []
+        last_url = visited_urls[-1]
+        page = pages.get(last_url, {})
+        attrs = []
+        if selector == "a":
+            attrs = [("href", value) for value in page.get("anchors", [])]
+        elif selector == "form":
+            attrs = [("action", value) for value in page.get("forms", [])]
+        elif selector == "[data-href], [data-url], [data-route], [to], [onclick]":
+            attrs = [("data-href", value) for value in page.get("route_attrs", [])]
+            attrs.extend(("onclick", value) for value in page.get("onclick", []))
+
+        elements = []
+        for attr_name, attr_value in attrs:
+            el = MagicMock()
+            el.get_attribute.side_effect = lambda name, attr_name=attr_name, attr_value=attr_value: (
+                attr_value if name == attr_name else None
+            )
+            elements.append(el)
+        return elements
+
+    driver = MagicMock()
+    driver.get.side_effect = _get
+    driver.find_elements.side_effect = _find_elements
+
+    session = MagicMock()
+    session.driver = driver
+    return session
+
+
 BASE = "http://localhost:3000"
 
 
@@ -56,6 +95,33 @@ def test_crawl_follows_links():
     result = crawl_dom(session, ["/"], BASE, max_pages=10)
     assert "/about" in result
     assert "/contact" in result
+
+
+def test_crawl_follows_forms_and_spa_route_attributes():
+    session = _mock_rich_session({
+        f"{BASE}/": {
+            "anchors": [],
+            "forms": [f"{BASE}/contact"],
+            "route_attrs": ["/settings"],
+        },
+        f"{BASE}/contact": {},
+        f"{BASE}/settings": {},
+    })
+    result = crawl_dom(session, ["/"], BASE, max_pages=10)
+    assert "/contact" in result
+    assert "/settings" in result
+
+
+def test_crawl_extracts_routes_from_spa_onclick_handlers():
+    session = _mock_rich_session({
+        f"{BASE}/": {
+            "onclick": ["router.push('/billing')"],
+        },
+        f"{BASE}/billing": {},
+    })
+    result = crawl_dom(session, ["/"], BASE, max_pages=10)
+    assert "/billing" in result
+    assert "router.push('/billing')" not in result
 
 
 def test_max_pages_respected():
@@ -91,6 +157,14 @@ def test_same_origin_absolute_href():
 
 def test_relative_href():
     assert _to_path("/about", BASE) == "/about"
+
+
+def test_relative_href_without_leading_slash_is_normalized():
+    assert _to_path("about", BASE) == "/about"
+
+
+def test_javascript_route_snippet_is_not_treated_as_path():
+    assert _to_path("router.push('/billing')", BASE) is None
 
 
 def test_depth_limit_prevents_deep_follow():

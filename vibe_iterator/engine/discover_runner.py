@@ -17,6 +17,7 @@ from vibe_iterator.api_inventory import (
     inventory_to_dict,
 )
 from vibe_iterator.config import Config
+from vibe_iterator.discovery_memory import write_discovery_memory_entry
 from vibe_iterator.listeners.network import NetworkListener
 from vibe_iterator.spider.dom_crawler import crawl_dom
 from vibe_iterator.spider.endpoint_harvester import harvest_endpoints
@@ -48,8 +49,8 @@ def run_discovery(
 ) -> DiscoveryResult:
     """Run all spider components and return a DiscoveryResult.
 
-    Always writes vibe-iterator.discovered.yaml to yaml_dir (defaults to cwd),
-    even when components return empty results.
+    Always writes target-scoped JSON memory and the legacy YAML sidecar to
+    yaml_dir (defaults to cwd), even when components return empty results.
     """
 
     def _log(msg: str) -> None:
@@ -87,6 +88,20 @@ def run_discovery(
     )
     _log(f"[spider] DOM: {len(dom_routes)} pages visited")
 
+    verified_js_routes: list[str] = []
+    js_seeds = [route for route in dict.fromkeys(js_routes) if route not in dom_routes]
+    remaining_pages = max_pages - len(dom_routes)
+    if js_seeds and remaining_pages > 0:
+        _log(f"[spider] Verifying JS routes: {len(js_seeds)} candidates")
+        verified_js_routes = crawl_dom(
+            session,
+            seeds=js_seeds,
+            base_url=config.target,
+            max_pages=remaining_pages,
+            max_depth=max(0, min(max_depth, 1)),
+        )
+        _log(f"[spider] JS route crawl: {len(verified_js_routes)} pages visited")
+
     # 3. API endpoints from captured traffic
     _log("[spider] Harvesting API endpoints from traffic...")
     api_endpoints = harvest_endpoints(network)
@@ -100,7 +115,7 @@ def run_discovery(
     # 4. Merge page paths: sitemap + DOM + JS routes, deduplicated, sorted
     seen: set[str] = set()
     merged: list[str] = []
-    for path in sitemap_routes + dom_routes + js_routes:
+    for path in sitemap_routes + dom_routes + verified_js_routes:
         if path not in seen:
             seen.add(path)
             merged.append(path)
@@ -115,19 +130,47 @@ def run_discovery(
     # 5. Write sidecar (always — even when empty)
     sidecar_dir = yaml_dir or Path.cwd()
     sidecar_path = sidecar_dir / _SIDECAR_NAME
-    _write_sidecar(result, sidecar_path)
+    backend_url = getattr(config, "backend_url", None)
+    backend_url = backend_url.strip() if isinstance(backend_url, str) and backend_url.strip() else None
+    _write_sidecar(
+        result,
+        sidecar_path,
+        target_url=config.target,
+        backend_url=backend_url,
+    )
     _log(f"[spider] Sidecar written: {sidecar_path}")
+    memory_path = write_discovery_memory_entry(
+        sidecar_dir,
+        frontend_url=config.target,
+        backend_url=backend_url,
+        pages=result.pages,
+        api_endpoints=result.api_endpoints,
+        discovered_at=result.discovered_at,
+        api_inventory=result.api_inventory,
+    )
+    _log(f"[spider] Discovery memory updated: {memory_path}")
 
     return result
 
 
-def _write_sidecar(result: DiscoveryResult, path: Path) -> None:
+def _write_sidecar(
+    result: DiscoveryResult,
+    path: Path,
+    *,
+    target_url: str | None = None,
+    backend_url: str | None = None,
+) -> None:
     data = {
         "pages": result.pages,
         "api_endpoints": result.api_endpoints,
         "discovered_at": result.discovered_at,
         "api_inventory": inventory_to_dict(result.api_inventory) if result.api_inventory else None,
     }
+    if target_url:
+        data["target"] = target_url.rstrip("/")
+        data["frontend_url"] = target_url.rstrip("/")
+    if backend_url:
+        data["backend_url"] = backend_url.rstrip("/")
     with path.open("w", encoding="utf-8") as fh:
         yaml.dump(data, fh, default_flow_style=False, allow_unicode=True)
 

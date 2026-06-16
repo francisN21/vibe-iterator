@@ -31,6 +31,13 @@ def _make_config(target: str = "http://localhost:3000") -> MagicMock:
     cfg.stack.storage = "supabase"
     cfg.stack.detection_source = "manually-configured"
     cfg.api_intelligence.mode = "auto"
+    cfg.scan_timing.profile = "balanced"
+    cfg.scan_timing.page_load_wait_seconds = 3.0
+    cfg.scan_timing.between_pages_seconds = 1.0
+    cfg.scan_timing.between_scanners_seconds = 1.0
+    cfg.scan_timing.between_active_probes_ms = 500
+    cfg.scan_timing.request_timeout_seconds = 8.0
+    cfg.scan_timing.capture_network_idle_seconds = 2.0
     cfg.scanners_for_stage.return_value = ["data_leakage", "auth_check"]
     cfg.stages = {
         "dev": ["data_leakage", "auth_check"],
@@ -126,6 +133,20 @@ async def test_config_endpoint_includes_scanner_risk_metadata() -> None:
     assert leakage["risk_level"] == "low"
     assert auth["mutates_state"] is False
     assert auth["risk_level"] == "medium"
+
+
+@pytest.mark.asyncio
+async def test_config_endpoint_includes_scan_timing() -> None:
+    app = create_app(_make_config())
+
+    async with await _client(app) as c:
+        r = await c.get("/api/config")
+
+    assert r.status_code == 200
+    timing = r.json()["scan_timing"]
+    assert timing["profile"] in {"fast", "balanced", "thorough", "custom"}
+    assert timing["between_active_probes_ms"] == 500
+    assert timing["profiles"] == ["fast", "balanced", "thorough", "custom"]
 
 
 @pytest.mark.asyncio
@@ -260,6 +281,30 @@ async def test_start_scan_accepts_api_intelligence_mode_override() -> None:
 
 
 @pytest.mark.asyncio
+async def test_start_scan_accepts_timing_profile() -> None:
+    cfg = _make_config()
+    app = create_app(cfg)
+
+    with patch("vibe_iterator.server.routes.ScanRunner") as MockRunner:
+        mock_instance = MagicMock()
+        mock_instance.get_result.return_value = None
+        mock_instance.run = AsyncMock(return_value=_make_scan_result())
+        MockRunner.return_value = mock_instance
+
+        async with await _client(app) as c:
+            r = await c.post(
+                "/api/scan/start",
+                json={"stage": "dev", "scan_timing_profile": "thorough"},
+            )
+
+    assert r.status_code == 200
+    passed_config = MockRunner.call_args.args[0]
+    assert passed_config.scan_timing.profile == "thorough"
+    assert passed_config.scan_timing.page_load_wait_seconds == 5.0
+    assert passed_config.scan_timing.between_active_probes_ms == 750
+
+
+@pytest.mark.asyncio
 async def test_start_scan_rejects_invalid_api_intelligence_mode() -> None:
     app = create_app(_make_config())
 
@@ -278,6 +323,28 @@ async def test_start_scan_rejects_invalid_api_intelligence_mode() -> None:
     assert r.status_code == 400
     assert "api_intelligence_mode" in r.json()["detail"]
     assert "auto" in r.json()["detail"]
+    MockRunner.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_start_scan_rejects_invalid_timing_profile() -> None:
+    app = create_app(_make_config())
+
+    with patch("vibe_iterator.server.routes.ScanRunner") as MockRunner:
+        mock_instance = MagicMock()
+        mock_instance.get_result.return_value = None
+        mock_instance.run = AsyncMock(return_value=_make_scan_result())
+        MockRunner.return_value = mock_instance
+
+        async with await _client(app) as c:
+            r = await c.post(
+                "/api/scan/start",
+                json={"stage": "dev", "scan_timing_profile": "reckless"},
+            )
+
+    assert r.status_code == 400
+    assert "scan_timing_profile" in r.json()["detail"]
+    assert "thorough" in r.json()["detail"]
     MockRunner.assert_not_called()
 
 

@@ -60,6 +60,15 @@ api_intelligence:
     routes: builtin
     params: builtin
 
+scan_timing:
+  profile: balanced # fast | balanced | thorough | custom
+  page_load_wait_seconds: 3.0
+  between_pages_seconds: 1.0
+  between_scanners_seconds: 1.0
+  between_active_probes_ms: 500
+  request_timeout_seconds: 8.0
+  capture_network_idle_seconds: 2.0
+
 # Pages to crawl (order matters — login page should come first if auth is needed)
 pages:
   - /
@@ -140,11 +149,11 @@ stack:
 - **Speed:** Moderate (5 scanners — expect 5–10 minutes)
 - **Triggered by:** Firebase panel in the dashboard home, Firebase stage card, or `--stage firebase` CLI flag
 
-### DISCOVER — "Spider stage — maps attack surface, writes vibe-iterator.discovered.yaml"
+### DISCOVER — "Spider stage — maps attack surface, writes scoped discovery memory"
 - **When:** Before running any other stages; maps pages and API endpoints your app exposes
 - **What it does:** Runs sitemap fetcher, BFS DOM crawler, JavaScript framework route extractor, and API endpoint harvester (not scanners)
-- **Output:** `vibe-iterator.discovered.yaml` sidecar file with discovered pages list
-- **Focus:** Coverage — find all crawlable pages and API endpoints, write them to config for future runs
+- **Output:** `vibe-iterator.discovery-memory.json` keyed by frontend/backend pair, plus a legacy `vibe-iterator.discovered.yaml` sidecar for compatibility
+- **Focus:** Coverage — find crawlable pages and API endpoints, then reuse only the discovery data that belongs to the current target pair
 - **Speed:** Fast (10–30 seconds for most apps; scales with site size)
 - **Triggered by:** `--stage discover` CLI flag
 
@@ -159,7 +168,15 @@ Configures endpoint discovery behavior when running `--stage discover`.
 | `max_pages` | int | `30` | Stop crawl after this many unique pages |
 | `max_depth` | int | `3` | Do not follow links deeper than this hop count |
 
-**Sidecar file:** After a discover run, `vibe-iterator.discovered.yaml` is written beside your config. All subsequent scan stages automatically merge its `pages` list into the crawl targets.
+**Discovery memory:** After a discover run, `vibe-iterator.discovery-memory.json` is written beside your config. All subsequent scan stages merge only the `pages` saved for the current normalized frontend/backend pair. Examples:
+
+```text
+frontend=https://sharkyspestcontrolbayarea.com|backend=https://api.sharkyspestcontrolbayarea.com
+frontend=https://determinext.com|backend=https://api.determinext.com
+frontend=http://localhost:3000|backend=http://localhost:4000
+```
+
+Delete `vibe-iterator.discovery-memory.json` to reset all saved crawled pages and force a fresh discovery pass. Unscoped legacy `vibe-iterator.discovered.yaml` files are ignored during config loading to avoid cross-app route leakage; legacy sidecars with matching target metadata can still be merged.
 
 **Example:**
 ```yaml
@@ -199,6 +216,29 @@ Aggressive mode can generate extra HTTP requests against candidate API routes an
 Inventory output includes method, URL, normalized path, status codes, content types, auth hints, source, confidence, risk tags, and parameters. It appears in the dashboard results, scan history, and exported HTML report.
 
 Inventory-fed scanners currently include `api_exposure`, `rate_limit_check`, `mass_assignment`, `idor_check`, `ssrf_check`, `path_traversal_check`, `open_redirect_check`, and `graphql_check`.
+
+---
+
+### `scan_timing` (optional)
+
+Controls crawl and probe pacing. The dashboard exposes this as the Scan pacing selector when starting a scan.
+
+| Profile | Use case |
+|---------|----------|
+| `fast` | Quick local feedback with shorter waits. |
+| `balanced` | Default pacing, waits long enough for ordinary page and network activity. |
+| `thorough` | Slower audit mode for richer capture and more complete response evidence. |
+| `custom` | Uses explicit timing values from config. |
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `profile` | string | `balanced` | One of `fast`, `balanced`, `thorough`, or `custom`. |
+| `page_load_wait_seconds` | float | `3.0` | Wait after each page navigation before capturing page/network state. |
+| `between_pages_seconds` | float | `1.0` | Delay between crawled pages. |
+| `between_scanners_seconds` | float | `1.0` | Delay between scanners so async browser/network work can settle. |
+| `between_active_probes_ms` | int | `500` | Delay between active probe requests such as rate-limit bursts. |
+| `request_timeout_seconds` | float | `8.0` | Default timeout budget for active HTTP probes. |
+| `capture_network_idle_seconds` | float | `2.0` | Extra capture window after navigation for late network events. |
 
 ---
 

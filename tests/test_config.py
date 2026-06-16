@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
+import yaml
 
-from vibe_iterator.config import _DEFAULT_STAGES, _VALID_SCANNER_NAMES, load_config
+from vibe_iterator.config import (
+    _DEFAULT_STAGES,
+    _VALID_SCANNER_NAMES,
+    ConfigError,
+    load_config,
+)
+from vibe_iterator.discovery_memory import DISCOVERY_MEMORY_NAME, target_pair_key
 
 # --------------------------------------------------------------------------- #
 # Priority resolution                                                          #
@@ -228,7 +236,6 @@ def test_scanner_timeout_from_yaml(monkeypatch, tmp_path) -> None:
 
 
 def test_invalid_scanner_timeout_raises(monkeypatch, tmp_path) -> None:
-    from vibe_iterator.config import ConfigError
     monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "t@e.com")
     monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
     monkeypatch.setenv("VIBE_ITERATOR_TARGET", "http://localhost:3000")
@@ -236,6 +243,103 @@ def test_invalid_scanner_timeout_raises(monkeypatch, tmp_path) -> None:
     yaml_file = tmp_path / "vibe-iterator.config.yaml"
     yaml_file.write_text("scanner_timeout_seconds: 0\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="scanner_timeout_seconds"):
+        load_config(yaml_path=yaml_file)
+
+
+# --------------------------------------------------------------------------- #
+# Scan timing config                                                           #
+# --------------------------------------------------------------------------- #
+
+def test_scan_timing_defaults_to_balanced(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "t@e.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_TARGET", "http://localhost:3000")
+
+    yaml_file = tmp_path / "vibe-iterator.config.yaml"
+    yaml_file.write_text("", encoding="utf-8")
+
+    cfg = load_config(yaml_path=yaml_file)
+
+    assert cfg.scan_timing.profile == "balanced"
+    assert cfg.scan_timing.page_load_wait_seconds == 3.0
+    assert cfg.scan_timing.between_pages_seconds == 1.0
+    assert cfg.scan_timing.between_scanners_seconds == 1.0
+    assert cfg.scan_timing.between_active_probes_ms == 500
+    assert cfg.scan_timing.request_timeout_seconds == 8.0
+    assert cfg.scan_timing.capture_network_idle_seconds == 2.0
+
+
+def test_scan_timing_thorough_profile(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "t@e.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_TARGET", "http://localhost:3000")
+
+    yaml_file = tmp_path / "vibe-iterator.config.yaml"
+    yaml_file.write_text("scan_timing:\n  profile: thorough\n", encoding="utf-8")
+
+    cfg = load_config(yaml_path=yaml_file)
+
+    assert cfg.scan_timing.profile == "thorough"
+    assert cfg.scan_timing.page_load_wait_seconds == 5.0
+    assert cfg.scan_timing.between_pages_seconds == 2.0
+    assert cfg.scan_timing.between_scanners_seconds == 2.0
+    assert cfg.scan_timing.between_active_probes_ms == 750
+    assert cfg.scan_timing.request_timeout_seconds == 10.0
+    assert cfg.scan_timing.capture_network_idle_seconds == 3.0
+
+
+def test_scan_timing_custom_values(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "t@e.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_TARGET", "http://localhost:3000")
+
+    yaml_file = tmp_path / "vibe-iterator.config.yaml"
+    yaml_file.write_text(
+        """
+scan_timing:
+  profile: custom
+  page_load_wait_seconds: 1.5
+  between_pages_seconds: 0.5
+  between_scanners_seconds: 0.75
+  between_active_probes_ms: 250
+  request_timeout_seconds: 6.5
+  capture_network_idle_seconds: 1.25
+""",
+        encoding="utf-8",
+    )
+
+    cfg = load_config(yaml_path=yaml_file)
+
+    assert cfg.scan_timing.profile == "custom"
+    assert cfg.scan_timing.page_load_wait_seconds == 1.5
+    assert cfg.scan_timing.between_pages_seconds == 0.5
+    assert cfg.scan_timing.between_scanners_seconds == 0.75
+    assert cfg.scan_timing.between_active_probes_ms == 250
+    assert cfg.scan_timing.request_timeout_seconds == 6.5
+    assert cfg.scan_timing.capture_network_idle_seconds == 1.25
+
+
+def test_scan_timing_rejects_invalid_profile(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "t@e.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_TARGET", "http://localhost:3000")
+
+    yaml_file = tmp_path / "vibe-iterator.config.yaml"
+    yaml_file.write_text("scan_timing:\n  profile: turbo\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="scan_timing.profile"):
+        load_config(yaml_path=yaml_file)
+
+
+def test_scan_timing_rejects_non_mapping(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "t@e.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_TARGET", "http://localhost:3000")
+
+    yaml_file = tmp_path / "vibe-iterator.config.yaml"
+    yaml_file.write_text("scan_timing: []\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="scan_timing"):
         load_config(yaml_path=yaml_file)
 
 
@@ -310,9 +414,92 @@ def test_api_intelligence_defaults(tmp_path, monkeypatch):
     cfg_path.write_text("target: http://localhost:3000\npages: ['/']\n", encoding="utf-8")
     monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
     monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
-    cfg = load_config(yaml_path=cfg_path)
+    cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
     assert cfg.api_intelligence.mode == "auto"
     assert cfg.api_intelligence.max_route_candidates == 200
+
+
+def test_discovery_memory_merges_only_matching_target_pair(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "vibe-iterator.config.yaml"
+    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
+    matching_key = target_pair_key("https://determinext.com", "https://api.determinext.com")
+    other_key = target_pair_key(
+        "https://sharkyspestcontrolbayarea.com",
+        "https://api.sharkyspestcontrolbayarea.com",
+    )
+    (tmp_path / DISCOVERY_MEMORY_NAME).write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "targets": {
+                    matching_key: {
+                        "frontend_url": "https://determinext.com",
+                        "backend_url": "https://api.determinext.com",
+                        "pages": ["/billing", "/admin"],
+                        "api_endpoints": [],
+                    },
+                    other_key: {
+                        "frontend_url": "https://sharkyspestcontrolbayarea.com",
+                        "backend_url": "https://api.sharkyspestcontrolbayarea.com",
+                        "pages": ["/pest-control", "/termite"],
+                        "api_endpoints": [],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("VIBE_ITERATOR_TARGET", raising=False)
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_BACKEND_URL", "https://api.determinext.com")
+
+    cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
+
+    assert "/billing" in cfg.pages
+    assert "/admin" in cfg.pages
+    assert "/pest-control" not in cfg.pages
+    assert "/termite" not in cfg.pages
+
+
+def test_unscoped_legacy_sidecar_is_ignored_by_config(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "vibe-iterator.config.yaml"
+    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
+    (tmp_path / "vibe-iterator.discovered.yaml").write_text(
+        yaml.safe_dump({"pages": ["/stale-from-other-app"]}),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("VIBE_ITERATOR_TARGET", raising=False)
+    monkeypatch.delenv("VIBE_ITERATOR_BACKEND_URL", raising=False)
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+
+    cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
+
+    assert "/stale-from-other-app" not in cfg.pages
+
+
+def test_matching_legacy_sidecar_is_still_merged(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "vibe-iterator.config.yaml"
+    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
+    (tmp_path / "vibe-iterator.discovered.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "target": "https://determinext.com",
+                "backend_url": "https://api.determinext.com",
+                "pages": ["/legacy-match"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("VIBE_ITERATOR_TARGET", raising=False)
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
+    monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
+    monkeypatch.setenv("VIBE_ITERATOR_BACKEND_URL", "https://api.determinext.com")
+
+    cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
+
+    assert "/legacy-match" in cfg.pages
 
 
 def test_api_intelligence_yaml_overrides(tmp_path, monkeypatch):

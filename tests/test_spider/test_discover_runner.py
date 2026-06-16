@@ -2,11 +2,13 @@
 """Tests for discover_runner.py — mocks all spider components, no browser."""
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from vibe_iterator.api_inventory import ApiEndpoint, ApiIntelligenceConfig, ApiInventory
+from vibe_iterator.discovery_memory import DISCOVERY_MEMORY_NAME, target_pair_key
 from vibe_iterator.engine.discover_runner import (
     DiscoveryResult,
     _write_sidecar,
@@ -22,6 +24,7 @@ def _cfg(max_pages: int = 30, max_depth: int = 3) -> MagicMock:
     c.spider_max_pages = max_pages
     c.spider_max_depth = max_depth
     c.api_intelligence = ApiIntelligenceConfig(mode="safe")
+    c.backend_url = None
     return c
 
 
@@ -47,12 +50,75 @@ def test_sidecar_written():
         assert (tmp_path / "vibe-iterator.discovered.yaml").exists()
 
 
+def test_discovery_memory_written_by_target_pair():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        cfg = _cfg()
+        cfg.target = "https://determinext.com"
+        cfg.backend_url = "https://api.determinext.com"
+
+        _run(cfg, tmp_path, sitemap=["/about"], dom=["/dashboard"], api=["GET /api/users"])
+
+        memory_path = tmp_path / DISCOVERY_MEMORY_NAME
+        assert memory_path.exists()
+        memory = json.loads(memory_path.read_text(encoding="utf-8"))
+        key = target_pair_key("https://determinext.com", "https://api.determinext.com")
+        assert key in memory["targets"]
+        assert memory["targets"][key]["pages"] == ["/about", "/dashboard"]
+        assert memory["targets"][key]["api_endpoints"] == ["GET /api/users"]
+
+
+def test_sidecar_includes_target_pair_metadata():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        cfg = _cfg()
+        cfg.target = "https://determinext.com"
+        cfg.backend_url = "https://api.determinext.com"
+
+        _run(cfg, tmp_path, sitemap=["/about"])
+
+        data = (tmp_path / "vibe-iterator.discovered.yaml").read_text(encoding="utf-8")
+        assert "target: https://determinext.com" in data
+        assert "backend_url: https://api.determinext.com" in data
+
+
 def test_pages_merged_and_sorted():
     with tempfile.TemporaryDirectory() as tmp:
         result = _run(_cfg(), Path(tmp), sitemap=["/about"], dom=["/contact"])
         assert "/about" in result.pages
         assert "/contact" in result.pages
         assert result.pages == sorted(result.pages)
+
+
+def test_js_routes_are_recrawled_before_persisting():
+    cfg = _cfg(max_pages=5, max_depth=3)
+    session = MagicMock()
+    network = MagicMock()
+    network.get_requests.return_value = []
+    captured_crawls: list[dict] = []
+
+    def _mock_crawl_dom(sess, seeds, **kwargs):
+        captured_crawls.append({"seeds": list(seeds), "max_pages": kwargs["max_pages"]})
+        if len(captured_crawls) == 1:
+            kwargs["on_page"]("http://localhost:3000/", 0)
+            return ["/"]
+        return ["/settings", "/settings/profile"]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with patch("vibe_iterator.engine.discover_runner.fetch_sitemap_routes",
+                   return_value=[]), \
+             patch("vibe_iterator.engine.discover_runner.crawl_dom",
+                   side_effect=_mock_crawl_dom), \
+             patch("vibe_iterator.engine.discover_runner.extract_js_routes",
+                   return_value=["/settings"]), \
+             patch("vibe_iterator.engine.discover_runner.harvest_endpoints",
+                   return_value=[]):
+            result = run_discovery(cfg, session, network, yaml_dir=Path(tmp))
+
+    assert len(captured_crawls) == 2
+    assert captured_crawls[1]["seeds"] == ["/settings"]
+    assert captured_crawls[1]["max_pages"] == 4
+    assert "/settings/profile" in result.pages
 
 
 def test_api_endpoints_returned():

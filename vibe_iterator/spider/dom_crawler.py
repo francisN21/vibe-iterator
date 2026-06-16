@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections import deque
 from typing import Any, Callable
@@ -76,12 +77,7 @@ def crawl_dom(
             continue
 
         try:
-            elements = driver.find_elements(By.TAG_NAME, "a")
-            for el in elements:
-                href = _safe_attr(el, "href")
-                if not href:
-                    continue
-                link_path = _to_path(href, base)
+            for link_path in _extract_candidate_paths(driver, base):
                 if link_path and link_path not in visited:
                     visited.add(link_path)
                     queue.append((link_path, depth + 1))
@@ -102,13 +98,73 @@ def _to_path(href: str, base: str) -> str | None:
         if not parsed.netloc:
             # Relative path — strip query and fragment
             path = parsed.path.split("?")[0].split("#")[0]
-            return path or "/"
+            if not path:
+                return "/"
+            if not path.startswith("/"):
+                if not _looks_like_relative_route(path):
+                    return None
+                path = "/" + path
+            return path
         if parsed.netloc != parsed_base.netloc:
             return None
         path = parsed.path.split("?")[0].split("#")[0]
         return path or "/"
     except Exception:
         return None
+
+
+def _extract_candidate_paths(driver: Any, base: str) -> list[str]:
+    """Extract same-origin route candidates from anchors, forms, and SPA hints."""
+    candidates: list[str] = []
+    for by, selector, attrs in (
+        (By.TAG_NAME, "a", ("href",)),
+        (By.TAG_NAME, "form", ("action",)),
+        (
+            By.CSS_SELECTOR,
+            "[data-href], [data-url], [data-route], [to], [onclick]",
+            ("data-href", "data-url", "data-route", "to", "onclick"),
+        ),
+    ):
+        try:
+            elements = driver.find_elements(by, selector)
+        except Exception:
+            continue
+        for el in elements:
+            for attr in attrs:
+                raw = _safe_attr(el, attr)
+                for value in _route_values(raw):
+                    path = _to_path(value, base)
+                    if path:
+                        candidates.append(path)
+    return list(dict.fromkeys(candidates))
+
+
+def _route_values(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    value = raw.strip()
+    if not value:
+        return []
+    values = [value] if _looks_like_route_value(value) else []
+    if "/" in value and not value.startswith(("/", "http://", "https://")):
+        values.extend(match.group(1) for match in re.finditer(r"""['"]([^'"]*/[^'"]*)['"]""", value))
+    return list(dict.fromkeys(values))
+
+
+def _looks_like_route_value(value: str) -> bool:
+    if value.startswith(("/", "http://", "https://")):
+        return True
+    return _looks_like_relative_route(value)
+
+
+def _looks_like_relative_route(path: str) -> bool:
+    if not path or path.startswith(("#", "//")):
+        return False
+    if any(char in path for char in ("'", '"', "(", ")", "<", ">", "{", "}", "\\")):
+        return False
+    if ":" in path or path.lower().startswith(("mailto", "tel", "javascript", "data")):
+        return False
+    return True
 
 
 def _safe_attr(el: Any, attr: str) -> str | None:

@@ -56,6 +56,18 @@ stages:
 # Scanner timeout in seconds (default: 60).
 # scanner_timeout_seconds: 60
 
+# Scan timing profile and overrides.
+# Profiles: fast, balanced, thorough, custom.
+# Use custom to start from balanced defaults and override individual values.
+# scan_timing:
+#   profile: balanced
+#   page_load_wait_seconds: 3.0
+#   between_pages_seconds: 1.0
+#   between_scanners_seconds: 1.0
+#   between_active_probes_ms: 500
+#   request_timeout_seconds: 8.0
+#   capture_network_idle_seconds: 2.0
+
 # Endpoint discovery (spider) settings — used when running --stage discover.
 # spider:
 #   max_pages: 30    # stop crawl after this many unique pages (default: 30)

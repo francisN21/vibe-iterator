@@ -5,16 +5,18 @@ from __future__ import annotations
 import asyncio
 import importlib
 import logging
+import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
 
 from vibe_iterator.api_inventory import build_api_inventory
-from vibe_iterator.config import Config
+from vibe_iterator.config import Config, ScanTimingConfig
 from vibe_iterator.crawler import browser as browser_mod
 from vibe_iterator.engine.discover_runner import DiscoveryResult, run_discovery
+from vibe_iterator.evidence.trace import TraceRecorder
 from vibe_iterator.listeners.network import NetworkListener
 from vibe_iterator.scanners.base import Finding, ScanEvent
 
@@ -86,6 +88,9 @@ class ScanResult:
     second_account_used: bool
     scanner_overrides_applied: list[str] | None
     discovered_surface: DiscoveryResult | None = None
+    trace_events: list[dict[str, Any]] = field(default_factory=list)
+    trace_summary: dict[str, int] = field(default_factory=dict)
+    timing_profile: dict[str, Any] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- #
@@ -134,6 +139,31 @@ def _load_scanner(name: str) -> Any:
     module = importlib.import_module(module_path)
     # Convention: each scanner module exposes a Scanner class
     return module.Scanner()
+
+
+class _ScopedTraceRecorder:
+    """Per-scanner facade that ignores writes after the scanner exits."""
+
+    def __init__(self, backing: TraceRecorder) -> None:
+        self._backing = backing
+        self._active = True
+        self._lock = threading.Lock()
+
+    def deactivate(self) -> None:
+        with self._lock:
+            self._active = False
+
+    def record(self, **kwargs: Any) -> Any:
+        with self._lock:
+            if not self._active:
+                return None
+            return self._backing.record(**kwargs)
+
+    def add(self, event: Any) -> Any:
+        with self._lock:
+            if not self._active:
+                return event
+            return self._backing.add(event)
 
 
 # --------------------------------------------------------------------------- #
@@ -230,7 +260,22 @@ class ScanRunner:
             stack_detection_source=self.config.stack.detection_source,
             second_account_used=False,
             scanner_overrides_applied=self.scanner_overrides,
+            trace_events=[],
+            trace_summary=_empty_trace_summary(),
+            timing_profile=_scan_timing_profile(self.config),
         )
+        trace_recorder = TraceRecorder()
+        last_trace_emit_count = 0
+
+        def _sync_trace_events() -> None:
+            nonlocal last_trace_emit_count
+
+            trace_events = trace_recorder.to_list()
+            for event in trace_events[last_trace_emit_count:]:
+                self._emit("trace_event", event)
+            last_trace_emit_count = len(trace_events)
+            self._result.trace_events = trace_events
+            self._result.trace_summary = trace_recorder.summary()
 
         self._emit("scan_started", {
             "stage": stage,
@@ -286,7 +331,11 @@ class ScanRunner:
                 storage.capture(session)
 
             crawled_pages = nav_mod.crawl_pages(
-                session, self.config, on_page=_on_page, network_listener=network
+                session,
+                self.config,
+                on_page=_on_page,
+                network_listener=network,
+                on_progress=self._on_page_progress,
             )
             self._result.pages_crawled = [
                 {"url": page.url, "status_code": page.status_code} for page in crawled_pages
@@ -295,6 +344,7 @@ class ScanRunner:
                 network,
                 self.config.target,
                 self.config.api_intelligence,
+                trace_recorder=trace_recorder,
             )
             self._result.discovered_surface = DiscoveryResult(
                 pages=[p["url"] for p in self._result.pages_crawled],
@@ -305,6 +355,7 @@ class ScanRunner:
                 discovered_at=api_inventory.generated_at,
                 api_inventory=api_inventory,
             )
+            _sync_trace_events()
 
             # ---------------------------------------------------------------- #
             # 5. Load scanner instances                                        #
@@ -358,10 +409,16 @@ class ScanRunner:
 
                 scanner_start = time.monotonic()
                 findings: list[Finding] = []
+                scoped_trace_recorder = _ScopedTraceRecorder(trace_recorder)
+                scanner_listeners = {**listeners, "trace_recorder": scoped_trace_recorder}
+
+                def _finish_scoped_trace() -> None:
+                    scoped_trace_recorder.deactivate()
+                    _sync_trace_events()
 
                 try:
                     self._active_task = asyncio.create_task(
-                        asyncio.to_thread(scanner.run, session, listeners, self.config)
+                        asyncio.to_thread(scanner.run, session, scanner_listeners, self.config)
                     )
                     findings = await asyncio.wait_for(
                         self._active_task,
@@ -378,6 +435,7 @@ class ScanRunner:
                         scanner_name=scanner.name, status="timeout",
                         findings_count=0, duration_seconds=self.config.scanner_timeout_seconds,
                     ))
+                    _finish_scoped_trace()
                     continue
                 except asyncio.CancelledError:
                     self._emit("scan_cancelled", {
@@ -388,6 +446,7 @@ class ScanRunner:
                     self._result.status = "cancelled"
                     self._result.completed_at = datetime.now(timezone.utc).isoformat()
                     self._result.duration_seconds = round(time.monotonic() - scan_start, 2)
+                    _finish_scoped_trace()
                     return self._result
                 except Exception as exc:
                     logger.exception("Scanner '%s' raised an exception", scanner.name)
@@ -401,6 +460,7 @@ class ScanRunner:
                         scanner_name=scanner.name, status="error",
                         findings_count=0, duration_seconds=time.monotonic() - scanner_start,
                     ))
+                    _finish_scoped_trace()
                     continue
                 finally:
                     self._active_task = None
@@ -424,6 +484,8 @@ class ScanRunner:
                         "category": f.category,
                         "page": f.page,
                     })
+
+                _finish_scoped_trace()
 
                 outcome = "passed" if not findings else "findings"
                 self._emit("scanner_completed", {
@@ -508,6 +570,9 @@ class ScanRunner:
             second_account_used=False,
             scanner_overrides_applied=None,
             discovered_surface=None,
+            trace_events=[],
+            trace_summary=_empty_trace_summary(),
+            timing_profile=_scan_timing_profile(self.config),
         )
 
         self._emit("scan_started", {
@@ -581,6 +646,9 @@ class ScanRunner:
         except Exception:
             pass
 
+    def _on_page_progress(self, event: dict[str, Any]) -> None:
+        self._emit(event["type"], event["data"])
+
 
 # --------------------------------------------------------------------------- #
 # Score computation                                                            #
@@ -605,6 +673,24 @@ def _severity_counts(findings: list[Finding]) -> dict[str, int]:
     for f in findings:
         counts[f.severity.value] = counts.get(f.severity.value, 0) + 1
     return counts
+
+
+def _empty_trace_summary() -> dict[str, int]:
+    return {
+        "total": 0,
+        "failed": 0,
+        "passed": 0,
+        "skipped": 0,
+        "inconclusive": 0,
+        "error": 0,
+    }
+
+
+def _scan_timing_profile(config: Any) -> dict[str, Any]:
+    scan_timing = getattr(config, "scan_timing", None)
+    if not isinstance(scan_timing, ScanTimingConfig):
+        scan_timing = ScanTimingConfig()
+    return asdict(scan_timing)
 
 
 def _mask(email: str) -> str:

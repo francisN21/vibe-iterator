@@ -6,11 +6,12 @@ import json
 import logging
 import time
 from dataclasses import dataclass
+from numbers import Real
 from typing import TYPE_CHECKING, Any
 
 from selenium.common.exceptions import WebDriverException
 
-from vibe_iterator.config import Config
+from vibe_iterator.config import Config, ScanTimingConfig
 from vibe_iterator.crawler.browser import BrowserSession
 
 if TYPE_CHECKING:
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _PAGE_LOAD_TIMEOUT = 20  # seconds
-_SETTLE_DELAY = 0.5      # seconds after load to let async requests fire
 
 
 @dataclass
@@ -39,6 +39,7 @@ def crawl_pages(
     *,
     on_page: object | None = None,
     network_listener: Any | None = None,
+    on_progress: object | None = None,
 ) -> list[PageMetadata]:
     """Visit each page in config.pages and return metadata for each.
 
@@ -50,6 +51,7 @@ def crawl_pages(
         network_listener: Optional NetworkListener — when provided, the performance log
                           is drained once per page and shared with the listener so both
                           status-code extraction and network capture see all events.
+        on_progress:      Optional callable(dict) — receives page crawl progress events.
 
     Returns:
         Ordered list of PageMetadata, one per configured page.
@@ -57,9 +59,12 @@ def crawl_pages(
     results: list[PageMetadata] = []
     driver = session.driver
     driver.set_page_load_timeout(_PAGE_LOAD_TIMEOUT)
+    timing = _scan_timing(config)
 
-    for path in config.pages:
+    pages = list(config.pages)
+    for index, path in enumerate(pages):
         url = _build_url(config.target, path)
+        _emit_progress(on_progress, "page_crawl_started", {"url": url})
         meta = _visit(driver, url, network_listener=network_listener)
         results.append(meta)
 
@@ -69,7 +74,42 @@ def crawl_pages(
             except Exception:
                 pass  # event callback errors never crash the crawler
 
-        time.sleep(_SETTLE_DELAY)
+        _wait(
+            timing["page_load_wait_seconds"],
+            url=url,
+            reason="page_load",
+            on_progress=on_progress,
+        )
+        _wait(
+            timing["capture_network_idle_seconds"],
+            url=url,
+            reason="capture_network_idle",
+            on_progress=on_progress,
+        )
+        raw_logs = _drain_performance_log(driver)
+        if network_listener is not None:
+            try:
+                network_listener.process_raw_logs(raw_logs)
+            except Exception:
+                pass
+        _emit_progress(
+            on_progress,
+            "page_crawl_completed",
+            {
+                "url": meta.url,
+                "status_code": meta.status_code,
+                "title": meta.title,
+                "load_time_ms": meta.load_time_ms,
+                "error": meta.error,
+            },
+        )
+        if index < len(pages) - 1:
+            _wait(
+                timing["between_pages_seconds"],
+                url=url,
+                reason="between_pages",
+                on_progress=on_progress,
+            )
 
     return results
 
@@ -146,3 +186,50 @@ def _extract_status_from_raw_logs(raw_logs: list) -> int | None:
             if params.get("type") == "Document":
                 return params.get("response", {}).get("status")
     return None
+
+
+def _emit_progress(on_progress: object | None, event_type: str, data: dict[str, Any]) -> None:
+    """Emit a progress event without letting callback failures affect crawling."""
+    if on_progress is None:
+        return
+    try:
+        on_progress({"type": event_type, "data": data})
+    except Exception:
+        pass
+
+
+def _wait(seconds: float, *, url: str, reason: str, on_progress: object | None) -> None:
+    _emit_progress(
+        on_progress,
+        "page_crawl_waiting",
+        {"url": url, "seconds": seconds, "reason": reason},
+    )
+    time.sleep(seconds)
+
+
+def _scan_timing(config: Config) -> dict[str, float]:
+    defaults = ScanTimingConfig()
+    scan_timing = getattr(config, "scan_timing", None)
+    return {
+        "page_load_wait_seconds": _safe_seconds(
+            getattr(scan_timing, "page_load_wait_seconds", None),
+            defaults.page_load_wait_seconds,
+        ),
+        "capture_network_idle_seconds": _safe_seconds(
+            getattr(scan_timing, "capture_network_idle_seconds", None),
+            defaults.capture_network_idle_seconds,
+        ),
+        "between_pages_seconds": _safe_seconds(
+            getattr(scan_timing, "between_pages_seconds", None),
+            defaults.between_pages_seconds,
+        ),
+    }
+
+
+def _safe_seconds(value: Any, fallback: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return fallback
+    seconds = float(value)
+    if seconds < 0:
+        return fallback
+    return seconds

@@ -55,6 +55,8 @@ It then gives you a **copy-paste prompt** you can feed right back to your AI cod
 The latest Phase 9 work turns Vibe Iterator into a stronger API security intelligence layer, not just a collection of individual runtime scanners.
 
 - **API Intelligence Foundation** builds a method-aware inventory of your app's API surface from browser traffic, configured pages, bounded route discovery, method probing, and hidden parameter inference.
+- **Target-scoped discovery memory** saves crawled pages and API surface by frontend/backend pair, so routes from one app are not reused when you scan a different app.
+- **Smarter page crawling** now follows same-origin links, form actions, and common SPA route attributes while keeping discovery bounded by the configured spider limits.
 - **Safe-by-default discovery** uses safe API inventory mode for public domains and aggressive mode for localhost/private apps, with a dashboard toggle so users can choose the right scan intensity.
 - **Inventory-fed scanners** now share discovered endpoints and parameters with API exposure, rate limiting, mass assignment, IDOR, SSRF, path traversal, open redirect, and GraphQL checks.
 - **API Inventory reports** appear in the dashboard and exported HTML report with method, path, status, content type, auth hints, source, confidence, risk tags, and inferred parameters.
@@ -380,6 +382,23 @@ Aggressive mode sends extra HTTP requests to candidate API routes and methods. U
 
 The dashboard exposes this as the **API Intelligence** selector. The results view and exported HTML report include an API Inventory with method, path, status codes, content types, auth hints, source, confidence, risk tags, and inferred parameters.
 
+### Discovery Memory
+
+The `discover` stage saves crawler output beside your config in `vibe-iterator.discovery-memory.json`. Entries are keyed by the normalized frontend/backend pair, for example:
+
+```text
+frontend=https://determinext.com|backend=https://api.determinext.com
+frontend=http://localhost:3000|backend=http://localhost:4000
+```
+
+Later scans merge only the pages saved for the current pair. This prevents stale pages from one production app being tried against another app. To start over, delete `vibe-iterator.discovery-memory.json` and run `discover` again.
+
+### Scan Trace And Audit Evidence
+
+Vibe Iterator records a scan trace for tested checks, including findings, passed checks, skipped checks, inconclusive checks, and scanner errors. Trace entries explain the common exploit or probe that was attempted, the request/response evidence captured, the observed behavior, and the verdict.
+
+The dashboard and exported HTML report include Passed Checks, API Intelligence Trace, Skipped/Inconclusive checks, and a Scan Trace Appendix with redacted JSON evidence. Recommendations are shown only for failed checks that produced findings.
+
 ### `vibe-iterator.config.yaml`
 
 ```yaml
@@ -395,6 +414,15 @@ api_intelligence:
   wordlists:
     routes: builtin
     params: builtin
+
+scan_timing:
+  profile: balanced # fast | balanced | thorough | custom
+  page_load_wait_seconds: 3.0
+  between_pages_seconds: 1.0
+  between_scanners_seconds: 1.0
+  between_active_probes_ms: 500
+  request_timeout_seconds: 8.0
+  capture_network_idle_seconds: 2.0
 
 pages:
   - /

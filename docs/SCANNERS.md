@@ -81,6 +81,14 @@ class BaseScanner:
 
 ---
 
+## Scan Trace Guidance
+
+Scanners that actively test behavior should record trace entries for failed, passed, skipped, and inconclusive checks when a `trace_recorder` is present in `listeners`. A trace entry must include the common exploit or probe, security expectation, target, observed behavior, verdict reason, and redacted request/response evidence when available.
+
+Only failed trace entries should include remediation recommendations. Passed, skipped, and inconclusive trace entries should explain what happened and why no fix prompt is being shown.
+
+---
+
 ## Proof Quality Vocabulary
 
 Many hardened scanners include `evidence["proof_quality"]` to distinguish strong runtime proof from weaker discovery signals. New scanners should include this field whenever they report exploitable behavior, or document why it does not apply.
@@ -201,7 +209,7 @@ Inventory expansion does not lower reporting standards. Scanners still require a
 
 | Stage | Type | Description |
 |-------|------|-------------|
-| `discover` | Spider (not scanners) | Runs sitemap fetcher, BFS DOM crawler, JS framework route extractor, and API endpoint harvester. Writes `vibe-iterator.discovered.yaml`. Does not run any scanners. |
+| `discover` | Spider (not scanners) | Runs sitemap fetcher, BFS DOM crawler, JS framework route extractor, and API endpoint harvester. Writes target-pair scoped `vibe-iterator.discovery-memory.json` and a legacy sidecar. Does not run any scanners. |
 
 ---
 

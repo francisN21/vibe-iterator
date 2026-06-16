@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
 
 from vibe_iterator.api_inventory import ApiIntelligenceConfig
+from vibe_iterator.discovery_memory import (
+    load_discovery_memory_entry,
+    load_matching_legacy_sidecar,
+)
 
 # Default stage → scanner mapping (mirrors vibe-iterator.config.yaml)
 _FIREBASE_SCANNERS: list[str] = [
@@ -82,6 +86,42 @@ class StackConfig:
 
 
 @dataclass
+class ScanTimingConfig:
+    """Waits, delays, and request timeouts used while scanning."""
+
+    profile: str = "balanced"
+    page_load_wait_seconds: float = 3.0
+    between_pages_seconds: float = 1.0
+    between_scanners_seconds: float = 1.0
+    between_active_probes_ms: int = 500
+    request_timeout_seconds: float = 8.0
+    capture_network_idle_seconds: float = 2.0
+
+
+_SCAN_TIMING_PROFILES: dict[str, ScanTimingConfig] = {
+    "fast": ScanTimingConfig(
+        profile="fast",
+        page_load_wait_seconds=1.0,
+        between_pages_seconds=0.25,
+        between_scanners_seconds=0.25,
+        between_active_probes_ms=100,
+        request_timeout_seconds=5.0,
+        capture_network_idle_seconds=0.5,
+    ),
+    "balanced": ScanTimingConfig(),
+    "thorough": ScanTimingConfig(
+        profile="thorough",
+        page_load_wait_seconds=5.0,
+        between_pages_seconds=2.0,
+        between_scanners_seconds=2.0,
+        between_active_probes_ms=750,
+        request_timeout_seconds=10.0,
+        capture_network_idle_seconds=3.0,
+    ),
+}
+
+
+@dataclass
 class Config:
     """Merged runtime configuration. Passed to engine and all scanners."""
 
@@ -110,6 +150,7 @@ class Config:
 
     # Limits
     scanner_timeout_seconds: int = 60
+    scan_timing: ScanTimingConfig = field(default_factory=ScanTimingConfig)
 
     # Spider (endpoint discovery)
     spider_max_pages: int = 30
@@ -139,6 +180,59 @@ class Config:
 
 class ConfigError(Exception):
     """Raised when required configuration is missing or invalid."""
+
+
+def _load_scan_timing_config(yaml_data: dict) -> ScanTimingConfig:
+    """Build scan timing config from an optional YAML mapping."""
+    raw = yaml_data.get("scan_timing", {})
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ConfigError("scan_timing must be a mapping.")
+
+    profile = str(raw.get("profile", "balanced")).strip().lower()
+    if profile not in {*_SCAN_TIMING_PROFILES, "custom"}:
+        raise ConfigError(
+            "scan_timing.profile must be one of: fast, balanced, thorough, custom."
+        )
+
+    base = _SCAN_TIMING_PROFILES["balanced" if profile == "custom" else profile]
+    explicit_values = {
+        "page_load_wait_seconds": float,
+        "between_pages_seconds": float,
+        "between_scanners_seconds": float,
+        "between_active_probes_ms": int,
+        "request_timeout_seconds": float,
+        "capture_network_idle_seconds": float,
+    }
+
+    values: dict[str, str | float | int] = {"profile": profile}
+    for key, converter in explicit_values.items():
+        if key not in raw:
+            continue
+        try:
+            values[key] = converter(raw[key])
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"scan_timing.{key} must be numeric.") from exc
+
+    scan_timing = replace(base, **values)
+    _validate_scan_timing_config(scan_timing)
+    return scan_timing
+
+
+def _validate_scan_timing_config(scan_timing: ScanTimingConfig) -> None:
+    nonnegative_values = {
+        "page_load_wait_seconds": scan_timing.page_load_wait_seconds,
+        "between_pages_seconds": scan_timing.between_pages_seconds,
+        "between_scanners_seconds": scan_timing.between_scanners_seconds,
+        "between_active_probes_ms": scan_timing.between_active_probes_ms,
+        "capture_network_idle_seconds": scan_timing.capture_network_idle_seconds,
+    }
+    for field_name, value in nonnegative_values.items():
+        if value < 0:
+            raise ConfigError(f"scan_timing.{field_name} must be nonnegative.")
+    if scan_timing.request_timeout_seconds <= 0:
+        raise ConfigError("scan_timing.request_timeout_seconds must be greater than 0.")
 
 
 def load_config(
@@ -235,6 +329,7 @@ def load_config(
         raise ConfigError("scanner_timeout_seconds must be an integer.") from exc
     if scanner_timeout_seconds <= 0:
         raise ConfigError("scanner_timeout_seconds must be greater than 0.")
+    scan_timing = _load_scan_timing_config(yaml_data)
 
     # ------------------------------------------------------------------ #
     # Spider                                                               #
@@ -294,22 +389,16 @@ def load_config(
         pages_raw = _DEFAULT_PAGES
     pages: list[str] = [str(p) for p in pages_raw]
 
-    # Merge sidecar discovered pages (vibe-iterator.discovered.yaml beside config)
-    _sidecar_path = yaml_file.parent / "vibe-iterator.discovered.yaml"
-    if _sidecar_path.exists():
-        try:
-            with _sidecar_path.open(encoding="utf-8") as _fh:
-                _sidecar_data = yaml.safe_load(_fh) or {}
-            _sidecar_pages = _sidecar_data.get("pages", [])
-            if isinstance(_sidecar_pages, list):
-                _existing = set(pages)
-                for _p in _sidecar_pages:
-                    _p = str(_p)
-                    if _p not in _existing:
-                        pages.append(_p)
-                        _existing.add(_p)
-        except Exception:
-            pass  # sidecar load failure is non-fatal
+    # Merge only discovery pages saved for this frontend/backend app pair.
+    discovered_entry = load_discovery_memory_entry(yaml_file.parent, target, backend_url)
+    if discovered_entry is None:
+        discovered_entry = load_matching_legacy_sidecar(yaml_file.parent, target, backend_url)
+    if discovered_entry is not None:
+        _existing = set(pages)
+        for _p in discovered_entry.pages:
+            if _p not in _existing:
+                pages.append(_p)
+                _existing.add(_p)
 
     # ------------------------------------------------------------------ #
     # Stages                                                              #
@@ -356,6 +445,7 @@ def load_config(
         stack=stack,
         port=port,
         scanner_timeout_seconds=scanner_timeout_seconds,
+        scan_timing=scan_timing,
         spider_max_pages=spider_max_pages,
         spider_max_depth=spider_max_depth,
         rate_limit_deep_scan=rate_limit_deep_scan,

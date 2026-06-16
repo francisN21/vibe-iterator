@@ -57,6 +57,18 @@
       <div class="api-intel-warning hidden" id="api-intel-warning">
         Aggressive sends extra HTTP requests beyond normal browsing and may trigger logs, rate limits, analytics events, emails, audit alerts, or WAF rules. Use only on localhost, staging, or authorized targets.
       </div>
+      <div class="api-intel-control scan-timing-control">
+        <label for="scan-timing-profile">Scan pacing</label>
+        <select id="scan-timing-profile" class="api-intel-select">
+          <option value="fast">fast</option>
+          <option value="balanced" selected>balanced</option>
+          <option value="thorough">thorough</option>
+          <option value="custom">custom config</option>
+        </select>
+      </div>
+      <p class="control-hint">
+        Slower pacing waits longer on pages and between probes to capture richer response evidence.
+      </p>
       <div id="override-checkboxes" style="display:flex;flex-wrap:wrap;gap:0.5rem;padding:0.25rem 0"></div>
     </div>
   </details>
