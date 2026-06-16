@@ -57,6 +57,7 @@ def _mock_rich_session(pages: dict[str, dict[str, list[str]]]) -> MagicMock:
             attrs = [("action", value) for value in page.get("forms", [])]
         elif selector == "[data-href], [data-url], [data-route], [to], [onclick]":
             attrs = [("data-href", value) for value in page.get("route_attrs", [])]
+            attrs.extend(("onclick", value) for value in page.get("onclick", []))
 
         elements = []
         for attr_name, attr_value in attrs:
@@ -111,6 +112,18 @@ def test_crawl_follows_forms_and_spa_route_attributes():
     assert "/settings" in result
 
 
+def test_crawl_extracts_routes_from_spa_onclick_handlers():
+    session = _mock_rich_session({
+        f"{BASE}/": {
+            "onclick": ["router.push('/billing')"],
+        },
+        f"{BASE}/billing": {},
+    })
+    result = crawl_dom(session, ["/"], BASE, max_pages=10)
+    assert "/billing" in result
+    assert "router.push('/billing')" not in result
+
+
 def test_max_pages_respected():
     pages = {f"{BASE}/": [f"{BASE}/p{i}" for i in range(10)]}
     for i in range(10):
@@ -144,6 +157,14 @@ def test_same_origin_absolute_href():
 
 def test_relative_href():
     assert _to_path("/about", BASE) == "/about"
+
+
+def test_relative_href_without_leading_slash_is_normalized():
+    assert _to_path("about", BASE) == "/about"
+
+
+def test_javascript_route_snippet_is_not_treated_as_path():
+    assert _to_path("router.push('/billing')", BASE) is None
 
 
 def test_depth_limit_prevents_deep_follow():

@@ -98,7 +98,13 @@ def _to_path(href: str, base: str) -> str | None:
         if not parsed.netloc:
             # Relative path — strip query and fragment
             path = parsed.path.split("?")[0].split("#")[0]
-            return path or "/"
+            if not path:
+                return "/"
+            if not path.startswith("/"):
+                if not _looks_like_relative_route(path):
+                    return None
+                path = "/" + path
+            return path
         if parsed.netloc != parsed_base.netloc:
             return None
         path = parsed.path.split("?")[0].split("#")[0]
@@ -139,10 +145,26 @@ def _route_values(raw: str | None) -> list[str]:
     value = raw.strip()
     if not value:
         return []
-    values = [value]
+    values = [value] if _looks_like_route_value(value) else []
     if "/" in value and not value.startswith(("/", "http://", "https://")):
-        values.extend(match.group(1) for match in re.finditer(r"""['"]([^'"]+/[^'"]*)['"]""", value))
-    return values
+        values.extend(match.group(1) for match in re.finditer(r"""['"]([^'"]*/[^'"]*)['"]""", value))
+    return list(dict.fromkeys(values))
+
+
+def _looks_like_route_value(value: str) -> bool:
+    if value.startswith(("/", "http://", "https://")):
+        return True
+    return _looks_like_relative_route(value)
+
+
+def _looks_like_relative_route(path: str) -> bool:
+    if not path or path.startswith(("#", "//")):
+        return False
+    if any(char in path for char in ("'", '"', "(", ")", "<", ">", "{", "}", "\\")):
+        return False
+    if ":" in path or path.lower().startswith(("mailto", "tel", "javascript", "data")):
+        return False
+    return True
 
 
 def _safe_attr(el: Any, attr: str) -> str | None:
