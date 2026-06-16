@@ -115,6 +115,7 @@ _SCANNER_MODULE_MAP: dict[str, str] = {
     "http_method_tampering":  "vibe_iterator.scanners.http_method_tampering",
     "api_key_exposure":       "vibe_iterator.scanners.api_key_exposure",
     "rate_limit_check":       "vibe_iterator.scanners.rate_limit_check",
+    "abuse_rate_limit_check": "vibe_iterator.scanners.abuse_rate_limit_check",
     "open_redirect_check":    "vibe_iterator.scanners.open_redirect_check",
     "path_traversal_check":   "vibe_iterator.scanners.path_traversal_check",
     "ssrf_check":             "vibe_iterator.scanners.ssrf_check",

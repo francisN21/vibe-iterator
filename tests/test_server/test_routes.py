@@ -31,6 +31,7 @@ def _make_config(target: str = "http://localhost:3000") -> MagicMock:
     cfg.stack.storage = "supabase"
     cfg.stack.detection_source = "manually-configured"
     cfg.api_intelligence.mode = "auto"
+    cfg.abuse_rate_limit.mode = "auto"
     cfg.scan_timing.profile = "balanced"
     cfg.scan_timing.page_load_wait_seconds = 3.0
     cfg.scan_timing.between_pages_seconds = 1.0
@@ -281,6 +282,29 @@ async def test_start_scan_accepts_api_intelligence_mode_override() -> None:
 
 
 @pytest.mark.asyncio
+async def test_start_scan_accepts_abuse_rate_limit_mode_override() -> None:
+    cfg = _make_config()
+    app = create_app(cfg)
+
+    with patch("vibe_iterator.server.routes.ScanRunner") as MockRunner:
+        mock_instance = MagicMock()
+        mock_instance.get_result.return_value = None
+        mock_instance.run = AsyncMock(return_value=_make_scan_result())
+        MockRunner.return_value = mock_instance
+
+        async with await _client(app) as c:
+            r = await c.post(
+                "/api/scan/start",
+                json={"stage": "dev", "abuse_rate_limit_mode": "safe"},
+            )
+
+    assert r.status_code == 200
+    MockRunner.assert_called_once()
+    passed_config = MockRunner.call_args.args[0]
+    assert passed_config.abuse_rate_limit.mode == "safe"
+
+
+@pytest.mark.asyncio
 async def test_start_scan_accepts_timing_profile() -> None:
     cfg = _make_config()
     app = create_app(cfg)
@@ -323,6 +347,27 @@ async def test_start_scan_rejects_invalid_api_intelligence_mode() -> None:
     assert r.status_code == 400
     assert "api_intelligence_mode" in r.json()["detail"]
     assert "auto" in r.json()["detail"]
+    MockRunner.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_start_scan_rejects_invalid_abuse_rate_limit_mode() -> None:
+    app = create_app(_make_config())
+
+    with patch("vibe_iterator.server.routes.ScanRunner") as MockRunner:
+        mock_instance = MagicMock()
+        mock_instance.get_result.return_value = None
+        mock_instance.run = AsyncMock(return_value=_make_scan_result())
+        MockRunner.return_value = mock_instance
+
+        async with await _client(app) as c:
+            r = await c.post(
+                "/api/scan/start",
+                json={"stage": "dev", "abuse_rate_limit_mode": "reckless"},
+            )
+
+    assert r.status_code == 400
+    assert "abuse_rate_limit_mode" in r.json()["detail"]
     MockRunner.assert_not_called()
 
 

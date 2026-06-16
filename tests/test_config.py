@@ -405,6 +405,19 @@ def test_rate_limit_check_not_in_dev_stage(tmp_path):
     assert "rate_limit_check" not in cfg.scanners_for_stage("dev")
 
 
+def test_abuse_rate_limit_check_stage_membership_after_registration(tmp_path):
+    """abuse_rate_limit_check is registered only in higher-coverage stage profiles."""
+    env = tmp_path / ".env"
+    env.write_text("VIBE_ITERATOR_TEST_EMAIL=t@e.com\nVIBE_ITERATOR_TEST_PASSWORD=pw\nVIBE_ITERATOR_TARGET=http://localhost:3000\n")
+    cfg = load_config(env_path=str(env))
+
+    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("dev")
+    assert "abuse_rate_limit_check" not in cfg.scanners_for_stage("safe-live")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("pre-deploy")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("post-deploy")
+    assert "abuse_rate_limit_check" in cfg.scanners_for_stage("all")
+
+
 def test_abuse_rate_limit_defaults_public_target_safe(tmp_path):
     env = tmp_path / ".env"
     env.write_text(

@@ -23,6 +23,7 @@ router = APIRouter()
 
 _API_INTELLIGENCE_MODES = {"auto", "safe", "aggressive", "off"}
 _SCAN_TIMING_MODES = {"fast", "balanced", "thorough", "custom"}
+_ABUSE_RATE_LIMIT_MODES = {"auto", "off", "safe", "balanced", "aggressive"}
 
 # --------------------------------------------------------------------------- #
 # Static scanner metadata — avoids importing all scanner modules per request  #
@@ -100,6 +101,12 @@ _SCANNER_META: dict[str, dict] = {
         "requires_stack": ["any"], "requires_second_account": False,
         "category": "Rate Limiting", "est_seconds": 45,
         "description": "Sends 10-attempt bursts to auth endpoints — detects missing rate limits, lockout DoS, and missing Retry-After.",
+    },
+    "abuse_rate_limit_check": {
+        "label": "Abuse Rate Limits",
+        "requires_stack": ["any"], "requires_second_account": False,
+        "category": "Abuse Prevention", "est_seconds": 45,
+        "description": "Tests signup, contact, reset, magic-link, OTP, and verification flows for rotating-email abuse.",
     },
     "mass_assignment": {
         "label": "Mass Assignment",
@@ -228,6 +235,7 @@ _SCANNER_RISK_META: dict[str, dict[str, bool | str]] = {
     "http_method_tampering": {"mutates_state": True, "risk_level": "high"},
     "api_key_exposure": {"mutates_state": False, "risk_level": "low"},
     "rate_limit_check": {"mutates_state": False, "risk_level": "medium"},
+    "abuse_rate_limit_check": {"mutates_state": True, "risk_level": "high"},
     "open_redirect_check": {"mutates_state": False, "risk_level": "low"},
     "path_traversal_check": {"mutates_state": False, "risk_level": "medium"},
     "ssrf_check": {"mutates_state": False, "risk_level": "high"},
@@ -266,6 +274,7 @@ class StartScanRequest(BaseModel):
     scanner_overrides: list[str] | None = None
     api_intelligence_mode: str | None = None
     scan_timing_profile: str | None = None
+    abuse_rate_limit_mode: str | None = None
 
 
 class MarkItem(BaseModel):
@@ -417,6 +426,15 @@ async def start_scan(body: StartScanRequest, request: Request) -> dict:
                 detail=f"Invalid scan_timing_profile: '{body.scan_timing_profile}'. Valid profiles: {valid}.",
             )
         _apply_scan_timing_profile(config, body.scan_timing_profile)
+
+    if body.abuse_rate_limit_mode is not None:
+        if body.abuse_rate_limit_mode not in _ABUSE_RATE_LIMIT_MODES:
+            valid = ", ".join(sorted(_ABUSE_RATE_LIMIT_MODES))
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid abuse_rate_limit_mode: '{body.abuse_rate_limit_mode}'. Valid modes: {valid}.",
+            )
+        config.abuse_rate_limit.mode = body.abuse_rate_limit_mode
 
     loop = asyncio.get_event_loop()
     scan_id = str(uuid.uuid4())
