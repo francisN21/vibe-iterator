@@ -19,6 +19,7 @@ The automated gate is `python scripts/check_scanner_exposure.py`. It compares re
 
 | Scanner | Label | Category | Stacks | Stages | State | Risk |
 | --- | --- | --- | --- | --- | --- | --- |
+| `abuse_rate_limit_check` | Abuse Rate Limits | Abuse Prevention | any | pre-deploy, post-deploy, all | mutates state | high |
 | `api_exposure` | Unprotected APIs | API Security | any | pre-deploy, post-deploy, all | read-only | medium |
 | `api_key_exposure` | API Key Exposure | Data Leakage | any | safe-live, post-deploy, all | read-only | low |
 | `auth_check` | Auth & Sessions | Authentication | any | dev, pre-deploy, post-deploy, all | read-only | medium |
@@ -51,6 +52,13 @@ The automated gate is `python scripts/check_scanner_exposure.py`. It compares re
 | `xss_check` | XSS | Injection | any | pre-deploy, all | mutates state | high |
 
 ## Scanner Details
+
+### `abuse_rate_limit_check` - Abuse Rate Limits
+
+- Tests signup, contact, waitlist, password reset, magic-link, OTP, and verification resend flows for missing abuse throttles while rotating scanner-owned email addresses.
+- Uses API Intelligence endpoint inventory, observed POST bodies, captured auth/contact payloads, and built-in route heuristics to preserve realistic required fields during probes.
+- Reports only when repeated attempts are accepted without rate limiting, duplicate suppression, challenge gates, retry/backoff guidance, or other abuse-prevention evidence.
+- Mutates state when enabled because accepted probes can create accounts, send emails, submit contact messages, or trigger verification workflows.
 
 ### `api_exposure` - Unprotected APIs
 

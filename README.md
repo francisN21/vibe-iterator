@@ -58,7 +58,7 @@ The latest build turns Vibe Iterator into a stronger API security intelligence l
 - **Target-scoped discovery memory** saves crawled pages and API surface by frontend/backend pair, so routes from one app are not reused when you scan a different app.
 - **Smarter page crawling** now follows same-origin links, form actions, and common SPA route attributes while keeping discovery bounded by the configured spider limits.
 - **Safe-by-default discovery** uses safe API inventory mode for public domains and aggressive mode for localhost/private apps, with a dashboard toggle so users can choose the right scan intensity.
-- **Inventory-fed scanners** now share discovered endpoints and parameters with API exposure, rate limiting, mass assignment, IDOR, SSRF, path traversal, open redirect, and GraphQL checks.
+- **Inventory-fed scanners** now share discovered endpoints and parameters with API exposure, rate limiting, abuse protection, mass assignment, IDOR, SSRF, path traversal, open redirect, and GraphQL checks.
 - **API Inventory reports** appear in the dashboard and exported HTML report with method, path, status, content type, auth hints, source, confidence, risk tags, and inferred parameters.
 - **Login automation is more resilient**: cookie/privacy banners are dismissed when they block submit buttons, same-route session creation is detected, and CSP script-blocking errors are surfaced with actionable diagnostics.
 - **False-positive controls are stricter** across the newer scanner families: findings are biased toward runtime proof, structured evidence, replay evidence, accepted mutation proof, callback proof, or protocol handshakes instead of weak text matches.
@@ -233,6 +233,7 @@ One click exports a self-contained HTML report file — same data, same aestheti
 | GraphQL                    | Public introspection, unauth data queries, or missing depth guards       |
 | Webhooks                   | Missing or invalid signature headers still process provider events       |
 | WebSockets                 | Missing auth or untrusted Origins still complete socket handshakes       |
+| Abuse protection probes    | Rotating email addresses test signup, contact, reset, magic-link, OTP, and verification flows with safe public defaults and balanced local defaults |
 | Unsafe payloads            | SSTI markers evaluate or malformed parser inputs expose unsafe parsers   |
 | File upload                | Dangerous extensions, MIME types, polyglots, or EICAR strings are stored |
 | Mass assignment            | API accepts fields it shouldn't (role escalation via extra JSON fields) |
@@ -266,14 +267,14 @@ Phase 6 and later tightened the scanners around runtime proof instead of loose p
 | WebSockets | Raw WebSocket upgrade probes report only when unauthenticated or untrusted-Origin handshakes return `101 Switching Protocols`. |
 | Unsafe payloads | Harmless SSTI and malformed parser markers report only on evaluated output or known unsafe parser signatures. |
 | File upload | Generic upload probes cover executable extensions, dangerous MIME types, SVG/HTML polyglots, and EICAR strings, reporting only on accepted/stored evidence. |
-| API Intelligence | Endpoint inventory now feeds API exposure, rate-limit, mass assignment, IDOR, SSRF, path traversal, open redirect, and GraphQL scanners while preserving active proof requirements. |
+| API Intelligence | Endpoint inventory now feeds API exposure, rate-limit, abuse protection, mass assignment, IDOR, SSRF, path traversal, open redirect, and GraphQL scanners while preserving active proof requirements. |
 | Login diagnostics | Browser login automation now handles blocking cookie/privacy banners, detects same-page session creation, and reports CSP script-blocking failures with the blocked script and directive. |
 
 Current validation snapshot for this branch:
 
-- `python -m pytest -q`: 696 passed, 4 skipped
+- `python -m pytest -q`: run before release
 - `python -m ruff check vibe_iterator tests`: passed
-- Scanner exposure matrix: 30 registered scanners, 30 preset-visible scanners, no missing config/server metadata/module mappings
+- Scanner exposure matrix: 31 registered scanners, 31 preset-visible scanners, no missing config/server metadata/module mappings
 - Recent wheel build/install smoke passed, including installed `vibe-iterator --help`
 
 ---
@@ -415,6 +416,19 @@ api_intelligence:
     routes: builtin
     params: builtin
 
+abuse_rate_limit:
+  mode: auto # auto | off | safe | balanced | aggressive
+  max_attempts_safe: 2
+  max_attempts_balanced: 5
+  max_attempts_aggressive: 10
+  probe_email_domain: vibe-iterator-test.invalid
+  include_contact_forms: true
+  include_signup: true
+  include_password_reset: true
+  include_magic_link: true
+  include_verification_resend: true
+  verify_post_signup_access: true
+
 scan_timing:
   profile: balanced # fast | balanced | thorough | custom
   page_load_wait_seconds: 3.0
@@ -454,6 +468,7 @@ stages:
         idor_check,
         http_method_tampering,
         rate_limit_check,
+        abuse_rate_limit_check,
         open_redirect_check,
         path_traversal_check,
         ssrf_check,
@@ -484,6 +499,42 @@ stages:
         idor_check,
         http_method_tampering,
         rate_limit_check,
+        abuse_rate_limit_check,
+        firebase_firestore,
+        firebase_rtdb,
+        firebase_storage,
+        firebase_auth,
+        firebase_functions,
+      ]
+  all:
+    scanners:
+      [
+        data_leakage,
+        rls_bypass,
+        tier_escalation,
+        bucket_limits,
+        auth_check,
+        client_tampering,
+        sql_injection,
+        cors_check,
+        xss_check,
+        api_exposure,
+        api_key_exposure,
+        mass_assignment,
+        info_disclosure,
+        idor_check,
+        http_method_tampering,
+        rate_limit_check,
+        abuse_rate_limit_check,
+        open_redirect_check,
+        path_traversal_check,
+        ssrf_check,
+        csrf_check,
+        graphql_check,
+        webhook_check,
+        websocket_check,
+        unsafe_payload_check,
+        file_upload_check,
         firebase_firestore,
         firebase_rtdb,
         firebase_storage,
@@ -505,6 +556,8 @@ stack:
   auth: supabase-auth
   storage: supabase
 ```
+
+`abuse_rate_limit` controls mutating abuse probes. `auto` uses safe mode on public targets and balanced mode on localhost/private targets. Even safe mode can trigger emails, create test accounts, or submit messages if the app accepts the requests, so use the dashboard toggle or set `mode: off` when you only want read-only coverage.
 
 ---
 

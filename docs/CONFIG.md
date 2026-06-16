@@ -60,6 +60,19 @@ api_intelligence:
     routes: builtin
     params: builtin
 
+abuse_rate_limit:
+  mode: auto
+  max_attempts_safe: 2
+  max_attempts_balanced: 5
+  max_attempts_aggressive: 10
+  probe_email_domain: vibe-iterator-test.invalid
+  include_contact_forms: true
+  include_signup: true
+  include_password_reset: true
+  include_magic_link: true
+  include_verification_resend: true
+  verify_post_signup_access: true
+
 scan_timing:
   profile: balanced # fast | balanced | thorough | custom
   page_load_wait_seconds: 3.0
@@ -87,13 +100,13 @@ stages:
     scanners: [data_leakage, api_key_exposure, cors_check, info_disclosure, open_redirect_check, websocket_check]
     description: "Reduced-risk live smoke scan"
   pre-deploy:
-    scanners: [data_leakage, auth_check, client_tampering, rls_bypass, tier_escalation, bucket_limits, sql_injection, xss_check, api_exposure, mass_assignment, info_disclosure, idor_check, http_method_tampering, rate_limit_check, open_redirect_check, path_traversal_check, ssrf_check, csrf_check, graphql_check, webhook_check, websocket_check, unsafe_payload_check, file_upload_check, firebase_firestore, firebase_rtdb, firebase_storage, firebase_auth, firebase_functions]
+    scanners: [data_leakage, auth_check, client_tampering, rls_bypass, tier_escalation, bucket_limits, sql_injection, xss_check, api_exposure, mass_assignment, info_disclosure, idor_check, http_method_tampering, rate_limit_check, abuse_rate_limit_check, open_redirect_check, path_traversal_check, ssrf_check, csrf_check, graphql_check, webhook_check, websocket_check, unsafe_payload_check, file_upload_check, firebase_firestore, firebase_rtdb, firebase_storage, firebase_auth, firebase_functions]
     description: "Full audit before going live"
   post-deploy:
-    scanners: [cors_check, data_leakage, auth_check, api_exposure, api_key_exposure, bucket_limits, sql_injection, mass_assignment, info_disclosure, idor_check, http_method_tampering, rate_limit_check, firebase_firestore, firebase_rtdb, firebase_storage, firebase_auth, firebase_functions]
+    scanners: [cors_check, data_leakage, auth_check, api_exposure, api_key_exposure, bucket_limits, sql_injection, mass_assignment, info_disclosure, idor_check, http_method_tampering, rate_limit_check, abuse_rate_limit_check, firebase_firestore, firebase_rtdb, firebase_storage, firebase_auth, firebase_functions]
     description: "External-facing checks on live site"
   all:
-    scanners: [data_leakage, rls_bypass, tier_escalation, bucket_limits, auth_check, client_tampering, sql_injection, cors_check, xss_check, api_exposure, api_key_exposure, mass_assignment, info_disclosure, idor_check, http_method_tampering, rate_limit_check, open_redirect_check, path_traversal_check, ssrf_check, csrf_check, graphql_check, webhook_check, websocket_check, unsafe_payload_check, file_upload_check, firebase_firestore, firebase_rtdb, firebase_storage, firebase_auth, firebase_functions]
+    scanners: [data_leakage, rls_bypass, tier_escalation, bucket_limits, auth_check, client_tampering, sql_injection, cors_check, xss_check, api_exposure, api_key_exposure, mass_assignment, info_disclosure, idor_check, http_method_tampering, rate_limit_check, abuse_rate_limit_check, open_redirect_check, path_traversal_check, ssrf_check, csrf_check, graphql_check, webhook_check, websocket_check, unsafe_payload_check, file_upload_check, firebase_firestore, firebase_rtdb, firebase_storage, firebase_auth, firebase_functions]
     description: "Run every scanner regardless of stage"
   firebase:
     scanners: [firebase_firestore, firebase_rtdb, firebase_storage, firebase_auth, firebase_functions]
@@ -120,7 +133,7 @@ stack:
 - **When:** Before deploying to production, run once before each release
 - **Scanners:** Generic pre-deploy scanner set plus all five Firebase scanners
 - **Focus:** Comprehensive — everything that could be exploited in production
-- **Speed:** Thorough (28 scanners; stack-specific scanners are skipped when unavailable)
+- **Speed:** Thorough (29 scanners; stack-specific scanners are skipped when unavailable)
 
 ### SAFE LIVE — "Reduced-risk live smoke scan"
 - **When:** Shared environments, staging, or production smoke checks where writes, uploads, brute/pressure tests, and high-risk payloads should stay off by default
@@ -133,7 +146,7 @@ stack:
 - **When:** After deployment, run against the live URL
 - **Scanners:** Generic post-deploy scanner set plus all five Firebase scanners
 - **Focus:** External attack surface — what's visible and exploitable from outside
-- **Speed:** Moderate (17 scanners; stack-specific scanners are skipped when unavailable)
+- **Speed:** Moderate (18 scanners; stack-specific scanners are skipped when unavailable)
 
 ### ALL — "Run every scanner regardless of stage"
 - **When:** Deep audit, debugging, CI pipeline where you want maximum coverage
@@ -215,7 +228,40 @@ Aggressive mode can generate extra HTTP requests against candidate API routes an
 
 Inventory output includes method, URL, normalized path, status codes, content types, auth hints, source, confidence, risk tags, and parameters. It appears in the dashboard results, scan history, and exported HTML report.
 
-Inventory-fed scanners currently include `api_exposure`, `rate_limit_check`, `mass_assignment`, `idor_check`, `ssrf_check`, `path_traversal_check`, `open_redirect_check`, and `graphql_check`.
+Inventory-fed scanners currently include `api_exposure`, `rate_limit_check`, `abuse_rate_limit_check`, `mass_assignment`, `idor_check`, `ssrf_check`, `path_traversal_check`, `open_redirect_check`, and `graphql_check`.
+
+---
+
+### `abuse_rate_limit` (optional)
+
+Configures Abuse Protection Probes for `abuse_rate_limit_check`.
+
+```yaml
+abuse_rate_limit:
+  mode: auto
+  max_attempts_safe: 2
+  max_attempts_balanced: 5
+  max_attempts_aggressive: 10
+  probe_email_domain: vibe-iterator-test.invalid
+  include_contact_forms: true
+  include_signup: true
+  include_password_reset: true
+  include_magic_link: true
+  include_verification_resend: true
+  verify_post_signup_access: true
+```
+
+Mode behavior:
+
+| Mode | Behavior |
+|------|----------|
+| `auto` | Uses `balanced` for localhost, loopback, private IPs, and `.local` targets; uses `safe` for public targets. |
+| `off` | Skips Abuse Protection Probes. |
+| `safe` | Sends 2 low-noise probes only to confirmed abuse-prone endpoints. |
+| `balanced` | Sends up to 5 attempts per enabled flow and expects throttling, duplicate suppression, or challenge evidence. |
+| `aggressive` | Sends up to 10 attempts and may create accounts or submit contact/waitlist messages. Use only on owned local or isolated targets. |
+
+These probes can trigger emails, create accounts, or submit messages when the target accepts them. Do not include `abuse_rate_limit_check` in `dev` or `safe-live` presets unless you explicitly want those side effects.
 
 ---
 
@@ -255,7 +301,7 @@ When `stack` is omitted from `vibe-iterator.config.yaml`, the engine auto-detect
 | Firebase Storage requests (`firebasestorage.googleapis.com`) | `storage: firebase` |
 | None of the above | `backend: custom`, `auth: custom`, `storage: custom` |
 
-Auto-detection only affects which backend-specific scanners activate (`rls_bypass`, `tier_escalation`, `bucket_limits` require `backend: supabase`). All generic scanners (`xss_check`, `cors_check`, `api_exposure`, `data_leakage`, `auth_check`, `client_tampering`, `sql_injection`, `open_redirect_check`, `path_traversal_check`, `ssrf_check`, `csrf_check`, `graphql_check`, `webhook_check`, `websocket_check`, `unsafe_payload_check`, `file_upload_check`) run regardless of detected stack.
+Auto-detection only affects which backend-specific scanners activate (`rls_bypass`, `tier_escalation`, `bucket_limits` require `backend: supabase`). All generic scanners (`xss_check`, `cors_check`, `api_exposure`, `data_leakage`, `auth_check`, `client_tampering`, `sql_injection`, `rate_limit_check`, `abuse_rate_limit_check`, `open_redirect_check`, `path_traversal_check`, `ssrf_check`, `csrf_check`, `graphql_check`, `webhook_check`, `websocket_check`, `unsafe_payload_check`, `file_upload_check`) run regardless of detected stack.
 
 When auto-detection fires, the dashboard terminal emits: `[INFO] Detected stack: supabase / supabase-auth / supabase`.
 

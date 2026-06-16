@@ -169,6 +169,7 @@ For the product-facing scanner coverage map and automated documentation gate, se
 | `info_disclosure` | Misconfiguration | pre-deploy, post-deploy | `['any']` | `False` | 7a |
 | `idor_check` | Access Control | pre-deploy, post-deploy | `['any']` | `False` | 7a |
 | `http_method_tampering` | Misconfiguration | pre-deploy, post-deploy | `['any']` | `False` | 7a |
+| `abuse_rate_limit_check` | Abuse Prevention | pre-deploy, post-deploy | `["any"]` | `False` | 9 |
 | `open_redirect_check` | Misconfiguration | pre-deploy | `['any']` | `False` | 8 |
 | `path_traversal_check` | Access Control | pre-deploy | `['any']` | `False` | 8 |
 | `ssrf_check` | API Security | pre-deploy | `['any']` | `False` | 8 |
@@ -200,6 +201,7 @@ Inventory expansion does not lower reporting standards. Scanners still require a
 |---------|---------------|
 | `api_exposure` | Replays inventory auth endpoints without auth and records inventory provenance. |
 | `rate_limit_check` | Burst-probes inventory auth POST endpoints before built-in variants and avoids duplicate discovery probes. |
+| `abuse_rate_limit_check` | Uses API Intelligence endpoints and observed POST bodies to replay abuse-prone signup, contact, reset, magic-link, OTP, and verification flows with rotating test email addresses. |
 | `mass_assignment` | Uses inventory write endpoints and sensitive parameters as candidate fields. |
 | `idor_check` | Uses numeric inventory endpoints while preferring matching network auth context when available. |
 | `ssrf_check` | Tests inventory URL-like query parameters tagged `ssrf`. |
@@ -380,6 +382,16 @@ The scanner uses a layered approach:
 - **What it does:** Discovers and tests API endpoints for authentication and authorization gaps
 - **Checks:** Unauthenticated access to protected endpoints, mass assignment (sending extra fields the API shouldn't accept), rate limiting on sensitive endpoints (auth, AI, email), HTTP verb tampering, response header security (`X-Frame-Options`, `Strict-Transport-Security`, `X-Content-Type-Options`)
 - **How:** Captures API endpoints from network traffic, replays without auth, tests with extra fields, checks response headers
+
+### `abuse_rate_limit_check.py`
+- **Category:** Abuse Prevention
+- **Stages:** pre-deploy, post-deploy
+- **What it does:** Probes high-abuse flows for missing server-side throttling while rotating test email addresses so a single account lockout does not hide weak signup, contact, waitlist, password reset, magic-link, OTP, or verification-resend controls.
+- **Checks:** Signup account creation, contact or waitlist form submission, password reset email triggers, magic-link requests, OTP sends, and verification resend endpoints. It expects rate limits, duplicate suppression, challenge gates, or other abuse-prevention responses before the configured attempt budget is exhausted.
+- **How:** Uses API Intelligence endpoints, observed POST bodies, captured auth/contact payloads, and built-in endpoint heuristics. It rewrites email-like fields to `probe_email_domain` addresses, preserves non-sensitive required fields from observed bodies, and records accepted/rejected response patterns.
+- **Modes:** `safe` sends 2 low-noise probes to confirmed endpoints, `balanced` sends 5 attempts, and `aggressive` may create accounts or submit messages with up to 10 attempts. `auto` resolves to balanced for localhost/private targets and safe for public targets; `off` skips the scanner.
+- **Runtime proof:** Reports only when repeated abuse attempts are accepted without throttling, challenge, duplicate suppression, or retry/backoff guidance. Findings include attempt counts, endpoint type, status codes, and response evidence.
+- **Trace evidence:** Emits trace entries for passed, failed, skipped, and inconclusive probes with redacted request bodies, observed POST provenance, API Intelligence source metadata, rotated email values, verdict reason, and response excerpts.
 
 ### `open_redirect_check.py`
 - **Category:** Misconfiguration
