@@ -88,6 +88,20 @@ def run_discovery(
     )
     _log(f"[spider] DOM: {len(dom_routes)} pages visited")
 
+    verified_js_routes: list[str] = []
+    js_seeds = [route for route in dict.fromkeys(js_routes) if route not in dom_routes]
+    remaining_pages = max_pages - len(dom_routes)
+    if js_seeds and remaining_pages > 0:
+        _log(f"[spider] Verifying JS routes: {len(js_seeds)} candidates")
+        verified_js_routes = crawl_dom(
+            session,
+            seeds=js_seeds,
+            base_url=config.target,
+            max_pages=remaining_pages,
+            max_depth=max(0, min(max_depth, 1)),
+        )
+        _log(f"[spider] JS route crawl: {len(verified_js_routes)} pages visited")
+
     # 3. API endpoints from captured traffic
     _log("[spider] Harvesting API endpoints from traffic...")
     api_endpoints = harvest_endpoints(network)
@@ -101,7 +115,7 @@ def run_discovery(
     # 4. Merge page paths: sitemap + DOM + JS routes, deduplicated, sorted
     seen: set[str] = set()
     merged: list[str] = []
-    for path in sitemap_routes + dom_routes + js_routes:
+    for path in sitemap_routes + dom_routes + verified_js_routes:
         if path not in seen:
             seen.add(path)
             merged.append(path)

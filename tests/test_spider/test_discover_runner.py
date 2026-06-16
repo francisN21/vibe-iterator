@@ -90,6 +90,37 @@ def test_pages_merged_and_sorted():
         assert result.pages == sorted(result.pages)
 
 
+def test_js_routes_are_recrawled_before_persisting():
+    cfg = _cfg(max_pages=5, max_depth=3)
+    session = MagicMock()
+    network = MagicMock()
+    network.get_requests.return_value = []
+    captured_crawls: list[dict] = []
+
+    def _mock_crawl_dom(sess, seeds, **kwargs):
+        captured_crawls.append({"seeds": list(seeds), "max_pages": kwargs["max_pages"]})
+        if len(captured_crawls) == 1:
+            kwargs["on_page"]("http://localhost:3000/", 0)
+            return ["/"]
+        return ["/settings", "/settings/profile"]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with patch("vibe_iterator.engine.discover_runner.fetch_sitemap_routes",
+                   return_value=[]), \
+             patch("vibe_iterator.engine.discover_runner.crawl_dom",
+                   side_effect=_mock_crawl_dom), \
+             patch("vibe_iterator.engine.discover_runner.extract_js_routes",
+                   return_value=["/settings"]), \
+             patch("vibe_iterator.engine.discover_runner.harvest_endpoints",
+                   return_value=[]):
+            result = run_discovery(cfg, session, network, yaml_dir=Path(tmp))
+
+    assert len(captured_crawls) == 2
+    assert captured_crawls[1]["seeds"] == ["/settings"]
+    assert captured_crawls[1]["max_pages"] == 4
+    assert "/settings/profile" in result.pages
+
+
 def test_api_endpoints_returned():
     with tempfile.TemporaryDirectory() as tmp:
         result = _run(_cfg(), Path(tmp), api=["GET /api/users", "POST /api/auth/login"])
