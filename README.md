@@ -55,6 +55,8 @@ It then gives you a **copy-paste prompt** you can feed right back to your AI cod
 The latest Phase 9 work turns Vibe Iterator into a stronger API security intelligence layer, not just a collection of individual runtime scanners.
 
 - **API Intelligence Foundation** builds a method-aware inventory of your app's API surface from browser traffic, configured pages, bounded route discovery, method probing, and hidden parameter inference.
+- **Target-scoped discovery memory** saves crawled pages and API surface by frontend/backend pair, so routes from one app are not reused when you scan a different app.
+- **Smarter page crawling** now follows same-origin links, form actions, and common SPA route attributes while keeping discovery bounded by the configured spider limits.
 - **Safe-by-default discovery** uses safe API inventory mode for public domains and aggressive mode for localhost/private apps, with a dashboard toggle so users can choose the right scan intensity.
 - **Inventory-fed scanners** now share discovered endpoints and parameters with API exposure, rate limiting, mass assignment, IDOR, SSRF, path traversal, open redirect, and GraphQL checks.
 - **API Inventory reports** appear in the dashboard and exported HTML report with method, path, status, content type, auth hints, source, confidence, risk tags, and inferred parameters.
@@ -379,6 +381,17 @@ API Intelligence builds a method-aware inventory of your app's API surface befor
 Aggressive mode sends extra HTTP requests to candidate API routes and methods. Use it on localhost or isolated staging unless you have permission and rate-limit headroom on the target.
 
 The dashboard exposes this as the **API Intelligence** selector. The results view and exported HTML report include an API Inventory with method, path, status codes, content types, auth hints, source, confidence, risk tags, and inferred parameters.
+
+### Discovery Memory
+
+The `discover` stage saves crawler output beside your config in `vibe-iterator.discovery-memory.json`. Entries are keyed by the normalized frontend/backend pair, for example:
+
+```text
+frontend=https://determinext.com|backend=https://api.determinext.com
+frontend=http://localhost:3000|backend=http://localhost:4000
+```
+
+Later scans merge only the pages saved for the current pair. This prevents stale pages from one production app being tried against another app. To start over, delete `vibe-iterator.discovery-memory.json` and run `discover` again.
 
 ### Scan Trace And Audit Evidence
 

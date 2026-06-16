@@ -209,7 +209,7 @@ Inventory expansion does not lower reporting standards. Scanners still require a
 
 | Stage | Type | Description |
 |-------|------|-------------|
-| `discover` | Spider (not scanners) | Runs sitemap fetcher, BFS DOM crawler, JS framework route extractor, and API endpoint harvester. Writes `vibe-iterator.discovered.yaml`. Does not run any scanners. |
+| `discover` | Spider (not scanners) | Runs sitemap fetcher, BFS DOM crawler, JS framework route extractor, and API endpoint harvester. Writes target-pair scoped `vibe-iterator.discovery-memory.json` and a legacy sidecar. Does not run any scanners. |
 
 ---
 
