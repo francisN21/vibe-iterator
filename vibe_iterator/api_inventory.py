@@ -64,33 +64,27 @@ _RISK_KEYWORDS = {
     "upload": ("upload", "uploads"),
     "webhook": ("webhook", "webhooks"),
     "admin": ("admin",),
-    "auth": ("auth", "login", "logout", "signup", "register", "reset", "forgot", "magic", "otp", "verify", "verification", "resend"),
-    "signup": ("signup", "register", "createaccount", "createuser"),
-    "contact": ("contact", "support", "message"),
-    "lead": ("lead", "leads", "waitlist", "newsletter", "demo", "quote", "contact"),
-    "password_reset": ("reset", "forgot", "passwordreset"),
-    "magic_link": ("magic", "magiclink", "otp"),
-    "verification": ("verify", "verification", "resend"),
-    "email_sending": (
-        "email",
-        "mail",
-        "contact",
-        "support",
-        "message",
-        "reset",
-        "forgot",
-        "magic",
-        "otp",
-        "verify",
-        "verification",
-        "resend",
-        "signup",
-        "register",
-    ),
     "redirect": ("redirect", "return", "next", "callback"),
     "file": ("file", "files", "filename", "path", "download"),
     "ssrf": ("url", "uri", "endpoint", "host", "callback", "webhook"),
 }
+_ABUSE_AUTH_CONTEXT_TOKENS = {"account", "auth", "email", "session", "sessions", "user", "users"}
+_ABUSE_AUTH_TOKENS = {"auth", "login", "logout"}
+_ABUSE_SIGNUP_TOKENS = {"createaccount", "createuser", "register", "signup"}
+_ABUSE_CONTACT_TOKENS = {"contact", "support"}
+_ABUSE_LEAD_TOKENS = {
+    "contact",
+    "demo",
+    "lead",
+    "leads",
+    "newsletter",
+    "quote",
+    "support",
+    "waitlist",
+}
+_ABUSE_PASSWORD_RESET_TOKENS = {"forgot", "passwordreset", "reset"}
+_ABUSE_MAGIC_LINK_TOKENS = {"magic", "magiclink", "otp"}
+_ABUSE_VERIFICATION_TOKENS = {"resend", "verification", "verify"}
 _AUTHZ_PARAM_NAMES = {"role", "admin", "isadmin", "permissions", "tenant_id", "org_id", "user_id"}
 _AUTHZ_ENDPOINT_TOKENS = {
     "account",
@@ -757,7 +751,9 @@ def _extract_parameters(req: Any) -> list[ApiParameter]:
 
 
 def _risk_tags(path: str, method: str, parameters: list[ApiParameter]) -> list[str]:
-    tokens = _risk_tokens(path, [parameter.name for parameter in parameters])
+    path_tokens = _risk_tokens_for_values([path])
+    parameter_tokens = _risk_tokens_for_values([parameter.name for parameter in parameters])
+    tokens = path_tokens | parameter_tokens
     tags = []
     if method in _STATE_METHODS:
         tags.append("state_changing")
@@ -766,18 +762,55 @@ def _risk_tags(path: str, method: str, parameters: list[ApiParameter]) -> list[s
         if any(keyword in tokens for keyword in keywords):
             tags.append(tag)
 
+    tags.extend(_abuse_risk_tags(path_tokens))
     return _unique_sorted(tags)
 
 
 def _risk_tokens(path: str, parameter_names: list[str]) -> set[str]:
+    return _risk_tokens_for_values([path, *parameter_names])
+
+
+def _risk_tokens_for_values(values: list[str]) -> set[str]:
     tokens = set()
-    for value in [path, *parameter_names]:
+    for value in values:
         lowered = value.lower()
-        tokens.update(token for token in re.split(r"[^A-Za-z0-9]+", lowered) if token)
-        compact = re.sub(r"[^A-Za-z0-9]+", "", lowered)
-        if compact:
-            tokens.add(compact)
+        segments = [segment for segment in lowered.split("/") if segment]
+        for segment in segments:
+            tokens.update(token for token in re.split(r"[^A-Za-z0-9]+", segment) if token)
+            compact_segment = re.sub(r"[^A-Za-z0-9]+", "", segment)
+            if compact_segment:
+                tokens.add(compact_segment)
     return tokens
+
+
+def _abuse_risk_tags(path_tokens: set[str]) -> list[str]:
+    tags = []
+    has_auth_context = bool(path_tokens & _ABUSE_AUTH_CONTEXT_TOKENS)
+    has_signup = bool(path_tokens & _ABUSE_SIGNUP_TOKENS)
+    has_contact = bool(path_tokens & _ABUSE_CONTACT_TOKENS)
+    has_lead = bool(path_tokens & _ABUSE_LEAD_TOKENS)
+    has_password_reset = bool(path_tokens & _ABUSE_PASSWORD_RESET_TOKENS)
+    has_magic_link = bool(path_tokens & _ABUSE_MAGIC_LINK_TOKENS)
+    has_verification = has_auth_context and bool(path_tokens & _ABUSE_VERIFICATION_TOKENS)
+
+    if bool(path_tokens & _ABUSE_AUTH_TOKENS) or has_signup or has_password_reset or has_magic_link or has_verification:
+        tags.append("auth")
+    if has_signup:
+        tags.append("signup")
+    if has_contact:
+        tags.append("contact")
+    if has_lead:
+        tags.append("lead")
+    if has_password_reset:
+        tags.append("password_reset")
+    if has_magic_link:
+        tags.append("magic_link")
+    if has_verification:
+        tags.append("verification")
+    if has_signup or has_contact or has_lead or has_password_reset or has_magic_link or has_verification:
+        tags.append("email_sending")
+
+    return tags
 
 
 def _hidden_parameter_candidates(endpoints: list[ApiEndpoint]) -> list[str]:

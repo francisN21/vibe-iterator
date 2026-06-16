@@ -644,6 +644,72 @@ def test_api_inventory_tags_verification_and_magic_link_flows() -> None:
     )
 
 
+def test_api_inventory_does_not_tag_profile_email_as_email_sending() -> None:
+    net = MagicMock()
+    net.get_requests.return_value = [
+        _req(
+            "http://localhost:3000/api/profile",
+            method="PATCH",
+            headers={"Content-Type": "application/json"},
+            post_data='{"email":"a@example.com"}',
+            status_code=200,
+        ),
+    ]
+
+    inv = build_inventory_from_network(net, "http://localhost:3000", "auto", "safe")
+
+    assert "email_sending" not in inv.endpoints[0].risk_tags
+
+
+def test_api_inventory_does_not_tag_messages_body_as_contact_or_email_sending() -> None:
+    net = MagicMock()
+    net.get_requests.return_value = [
+        _req(
+            "http://localhost:3000/api/messages",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            post_data='{"message":"hello"}',
+            status_code=200,
+        ),
+    ]
+
+    inv = build_inventory_from_network(net, "http://localhost:3000", "auto", "safe")
+    tags = set(inv.endpoints[0].risk_tags)
+
+    assert "contact" not in tags
+    assert "email_sending" not in tags
+
+
+def test_api_inventory_does_not_tag_non_auth_verify_or_resend_flows() -> None:
+    net = MagicMock()
+    net.get_requests.return_value = [
+        _req("http://localhost:3000/api/payments/verify", method="POST"),
+        _req("http://localhost:3000/api/invoices/resend", method="POST"),
+    ]
+
+    inv = build_inventory_from_network(net, "http://localhost:3000", "auto", "safe")
+
+    for endpoint in inv.endpoints:
+        tags = set(endpoint.risk_tags)
+        assert "auth" not in tags
+        assert "verification" not in tags
+        assert "email_sending" not in tags
+
+
+def test_api_inventory_tags_signup_from_compact_path_segments() -> None:
+    net = MagicMock()
+    net.get_requests.return_value = [
+        _req("http://localhost:3000/api/create-account", method="POST"),
+        _req("http://localhost:3000/api/create-user", method="POST"),
+    ]
+
+    inv = build_inventory_from_network(net, "http://localhost:3000", "auto", "safe")
+    by_path = {endpoint.path: set(endpoint.risk_tags) for endpoint in inv.endpoints}
+
+    assert "signup" in by_path["/api/create-account"]
+    assert "signup" in by_path["/api/create-user"]
+
+
 def test_build_inventory_file_risk_tag_is_token_aware() -> None:
     net = MagicMock()
     net.get_requests.return_value = [
