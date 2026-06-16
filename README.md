@@ -52,7 +52,7 @@ It then gives you a **copy-paste prompt** you can feed right back to your AI cod
 
 ## What's New in the Current Build
 
-The latest Phase 9 work turns Vibe Iterator into a stronger API security intelligence layer, not just a collection of individual runtime scanners.
+The latest build turns Vibe Iterator into a stronger API security intelligence layer with detailed scan trace evidence and target-aware crawler memory, not just a collection of individual runtime scanners.
 
 - **API Intelligence Foundation** builds a method-aware inventory of your app's API surface from browser traffic, configured pages, bounded route discovery, method probing, and hidden parameter inference.
 - **Target-scoped discovery memory** saves crawled pages and API surface by frontend/backend pair, so routes from one app are not reused when you scan a different app.
@@ -242,7 +242,7 @@ One click exports a self-contained HTML report file — same data, same aestheti
 
 ## Scanner Hardening
 
-Phase 6 through Phase 9 tightened the scanners around runtime proof instead of loose pattern matches. The goal is fewer false positives, clearer evidence, broader full-stack coverage, and findings that map directly to exploitable security issues.
+Phase 6 and later tightened the scanners around runtime proof instead of loose pattern matches. The goal is fewer false positives, clearer evidence, broader full-stack coverage, and findings that map directly to exploitable security issues.
 
 | Area | Latest hardening |
 | ---- | ---------------- |
@@ -596,7 +596,7 @@ See `docs/ADDING_SCANNERS.md` for the full guide.
 
 ## Status
 
-> **v0.1.0 -- Phase 9 API Intelligence and product hardening complete. 696 tests passing, 4 skipped.**
+> **v0.1.0 -- API Intelligence, scan trace evidence, and smarter target-scoped crawler complete. 754 tests passing, 4 skipped.**
 
 | Phase | What                                                                                                   | Status  |
 | ----- | ------------------------------------------------------------------------------------------------------ | ------- |
@@ -609,6 +609,7 @@ See `docs/ADDING_SCANNERS.md` for the full guide.
 | 7B    | Verification depth: Firebase coverage, edge fixtures, opt-in Selenium/CDP e2e matrix                  | ✅ Done |
 | 8     | Expanded exploit-family coverage: SSRF, traversal, CSRF, GraphQL, webhooks, WebSockets, unsafe payloads, file upload | ✅ Done |
 | 9     | API Intelligence Foundation, inventory-fed scanners, safe/aggressive discovery controls, login diagnostics | ✅ Done |
+| 10    | Scan trace evidence, detailed audit reporting, target-scoped discovery memory, smarter crawler route coverage | ✅ Done |
 
 ---
 
@@ -633,6 +634,8 @@ See `docs/ADDING_SCANNERS.md` for the full guide.
 - [x] API Intelligence Foundation: endpoint inventory, method-aware discovery, hidden parameter inference, dashboard/report inventory
 - [x] Inventory-fed scanners: discovered endpoints and parameters expand runtime checks without weakening proof gates
 - [x] Login diagnostics: consent-banner recovery, same-route auth-state detection, CSP script-blocking explanations
+- [x] Scan trace evidence: tested checks, passed checks, skipped/inconclusive checks, and request/response proof in dashboard/report output
+- [x] Smarter crawler memory: frontend/backend-pair scoped discovery memory, SPA route hints, form actions, and bounded JS-route recrawl
 
 ---
 
