@@ -175,6 +175,7 @@ class ScanResult:
     stack_detection_source: str           # "auto-detected" | "manually-configured"
     second_account_used: bool
     scanner_overrides_applied: list[str] | None
+    log_path: str | None                  # local diagnostic log file for this run
 ```
 
 ---

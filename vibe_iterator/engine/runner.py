@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from vibe_iterator.api_inventory import build_api_inventory
 from vibe_iterator.config import Config, ScanTimingConfig
 from vibe_iterator.crawler import browser as browser_mod
+from vibe_iterator.diagnostics.run_logger import RunLogger
 from vibe_iterator.discovery_memory import LEGACY_SIDECAR_NAME, write_discovery_memory_entry
 from vibe_iterator.engine.discover_runner import (
     DiscoveryResult,
@@ -98,6 +99,7 @@ class ScanResult:
     trace_events: list[dict[str, Any]] = field(default_factory=list)
     trace_summary: dict[str, int] = field(default_factory=dict)
     timing_profile: dict[str, Any] = field(default_factory=dict)
+    log_path: str | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -201,6 +203,8 @@ class ScanRunner:
         self._cancel_requested: bool = False
         self._active_task: asyncio.Task | None = None
         self._result: ScanResult | None = None
+        self._run_logger: RunLogger | None = None
+        self._run_log_context: Any | None = None
 
     def cancel(self) -> None:
         """Request cancellation. Engine stops after the current scanner finishes."""
@@ -272,6 +276,7 @@ class ScanRunner:
             trace_summary=_empty_trace_summary(),
             timing_profile=_scan_timing_profile(self.config),
         )
+        self._start_run_logging(stage)
         trace_recorder = TraceRecorder()
         last_trace_emit_count = 0
 
@@ -291,6 +296,7 @@ class ScanRunner:
             "scanner_count": len(resolved),
             "scanner_names": resolved,
             "pages": self.config.pages,
+            "log_path": self._result.log_path,
         })
 
         # ------------------------------------------------------------------ #
@@ -549,6 +555,7 @@ class ScanRunner:
                 pass
             if session:
                 session.quit()
+            self._stop_run_logging()
 
         assert self._result is not None
         return self._result
@@ -583,6 +590,7 @@ class ScanRunner:
             trace_summary=_empty_trace_summary(),
             timing_profile=_scan_timing_profile(self.config),
         )
+        self._start_run_logging("discover")
 
         self._emit("scan_started", {
             "stage": "discover",
@@ -590,6 +598,7 @@ class ScanRunner:
             "scanner_count": 0,
             "scanner_names": [],
             "pages": self.config.pages,
+            "log_path": self._result.log_path,
         })
 
         session = None
@@ -644,12 +653,18 @@ class ScanRunner:
                 pass
             if session:
                 session.quit()
+            self._stop_run_logging()
 
         assert self._result is not None
         return self._result
 
     def _emit(self, event_type: str, data: dict[str, Any]) -> None:
         event = ScanEvent.now(event_type, data)
+        if self._run_logger is not None:
+            try:
+                self._run_logger.log_event(event.type, event.data)
+            except Exception:
+                logger.debug("Could not write scan event to diagnostic log", exc_info=True)
         try:
             self.on_event(event)
         except Exception:
@@ -657,6 +672,30 @@ class ScanRunner:
 
     def _on_page_progress(self, event: dict[str, Any]) -> None:
         self._emit(event["type"], event["data"])
+
+    def _start_run_logging(self, stage: str) -> None:
+        if self._run_logger is not None:
+            return
+        self._run_logger = RunLogger(
+            scan_id=self.scan_id,
+            stage=stage,
+            target=self.config.target,
+            logs_dir=_logs_dir_for_config(self.config),
+        )
+        self._run_log_context = self._run_logger.attach_python_logging()
+        self._run_log_context.__enter__()
+        if self._result is not None:
+            self._result.log_path = str(self._run_logger.path)
+
+    def _stop_run_logging(self) -> None:
+        if self._run_log_context is not None:
+            try:
+                self._run_log_context.__exit__(None, None, None)
+            finally:
+                self._run_log_context = None
+        if self._run_logger is not None:
+            self._run_logger.close()
+            self._run_logger = None
 
 
 def _persist_discovered_surface(config: Config, surface: DiscoveryResult) -> None:
@@ -703,6 +742,13 @@ def _config_dir_for_discovery(config: Config) -> Path | None:
     if not isinstance(results_dir, (str, Path)):
         return None
     return Path(results_dir).parent
+
+
+def _logs_dir_for_config(config: Config) -> Path:
+    results_dir = getattr(config, "results_dir", None)
+    if isinstance(results_dir, (str, Path)):
+        return Path(results_dir).parent / "logs"
+    return Path.cwd() / "logs"
 
 
 def _page_path_for_target(page: str, target: str) -> str:

@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from selenium.common.exceptions import WebDriverException
+
 from vibe_iterator.config import ScanTimingConfig
 from vibe_iterator.crawler import navigator
 
@@ -167,4 +169,20 @@ def test_crawl_pages_discovers_same_origin_dom_routes_during_scan(monkeypatch) -
         and event["data"]["url"] == "http://localhost:3000/signup"
         and event["data"]["source"] == "dom"
         for event in events
+    )
+
+
+def test_format_navigation_error_removes_selenium_stacktrace_noise() -> None:
+    error = navigator._format_navigation_error(
+        WebDriverException(
+            "timeout: Timed out receiving message from renderer: 19.733\n"
+            "  (Session info: chrome=148.0.7778.217)\n"
+            "Stacktrace:\n"
+            "        chromedriver!GetHandleVerifier [0x123]"
+        )
+    )
+
+    assert error == (
+        "timeout: Timed out receiving message from renderer: 19.733 "
+        "(Session info: chrome=148.0.7778.217)"
     )

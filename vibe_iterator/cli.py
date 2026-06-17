@@ -265,6 +265,8 @@ def _run_headless(
         f"[vibe-iterator] Complete: status={result.status} "
         f"findings={len(result.findings)} score={result.score or 'n/a'}"
     )
+    if getattr(result, "log_path", None):
+        click.echo(f"[vibe-iterator] Diagnostic log: {result.log_path}")
     if output:
         try:
             from vibe_iterator.report.generator import generate

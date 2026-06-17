@@ -167,7 +167,7 @@ def _visit(driver: object, url: str, *, network_listener: Any | None = None) -> 
                 pass
         status_code = _extract_status_from_raw_logs(raw_logs) or 200
     except WebDriverException as exc:
-        error = str(exc)[:200]
+        error = _format_navigation_error(exc)
         logger.warning("Failed to navigate to %s: %s", url, error)
 
     load_time_ms = (time.monotonic() - start) * 1000
@@ -185,6 +185,16 @@ def _visit(driver: object, url: str, *, network_listener: Any | None = None) -> 
         load_time_ms=load_time_ms,
         error=error,
     )
+
+
+def _format_navigation_error(exc: WebDriverException) -> str:
+    """Return the useful part of a Selenium navigation error."""
+    message = getattr(exc, "msg", None) or str(exc)
+    message = str(message).split("Stacktrace:", 1)[0]
+    message = message.replace("Message:", "", 1).strip()
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    compact = " ".join(lines)
+    return compact[:240]
 
 
 def _build_url(target: str, path: str) -> str:
