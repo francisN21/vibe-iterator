@@ -124,6 +124,24 @@ def test_crawl_extracts_routes_from_spa_onclick_handlers():
     assert "router.push('/billing')" not in result
 
 
+def test_crawl_extracts_routes_from_browser_dom_snapshot():
+    session = _mock_session({
+        f"{BASE}/": [],
+        f"{BASE}/signup": [],
+    })
+    session.driver.execute_script.return_value = [
+        "/signup",
+        "/pricing?utm=nav#top",
+        "https://example.com/outside",
+    ]
+
+    result = crawl_dom(session, ["/"], BASE, max_pages=10)
+
+    assert "/signup" in result
+    assert "/pricing" in result
+    assert not any("example.com" in path for path in result)
+
+
 def test_max_pages_respected():
     pages = {f"{BASE}/": [f"{BASE}/p{i}" for i in range(10)]}
     for i in range(10):

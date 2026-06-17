@@ -10,12 +10,19 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from vibe_iterator.api_inventory import build_api_inventory
 from vibe_iterator.config import Config, ScanTimingConfig
 from vibe_iterator.crawler import browser as browser_mod
-from vibe_iterator.engine.discover_runner import DiscoveryResult, run_discovery
+from vibe_iterator.discovery_memory import LEGACY_SIDECAR_NAME, write_discovery_memory_entry
+from vibe_iterator.engine.discover_runner import (
+    DiscoveryResult,
+    run_discovery,
+    write_discovery_sidecar,
+)
 from vibe_iterator.evidence.trace import TraceRecorder
 from vibe_iterator.listeners.network import NetworkListener
 from vibe_iterator.scanners.base import Finding, ScanEvent
@@ -356,6 +363,7 @@ class ScanRunner:
                 discovered_at=api_inventory.generated_at,
                 api_inventory=api_inventory,
             )
+            _persist_discovered_surface(self.config, self._result.discovered_surface)
             _sync_trace_events()
 
             # ---------------------------------------------------------------- #
@@ -649,6 +657,86 @@ class ScanRunner:
 
     def _on_page_progress(self, event: dict[str, Any]) -> None:
         self._emit(event["type"], event["data"])
+
+
+def _persist_discovered_surface(config: Config, surface: DiscoveryResult) -> None:
+    config_dir = _config_dir_for_discovery(config)
+    if config_dir is None:
+        return
+
+    backend_url = getattr(config, "backend_url", None)
+    backend_url = backend_url.strip() if isinstance(backend_url, str) and backend_url.strip() else None
+    pages = _dedupe_preserve(
+        _page_path_for_target(page, config.target)
+        for page in surface.pages
+    )
+    api_endpoints = _dedupe_preserve(surface.api_endpoints)
+    persisted = DiscoveryResult(
+        pages=pages,
+        api_endpoints=api_endpoints,
+        discovered_at=surface.discovered_at,
+        api_inventory=surface.api_inventory,
+    )
+
+    try:
+        write_discovery_sidecar(
+            persisted,
+            config_dir / LEGACY_SIDECAR_NAME,
+            target_url=config.target,
+            backend_url=backend_url,
+        )
+        write_discovery_memory_entry(
+            config_dir,
+            frontend_url=config.target,
+            backend_url=backend_url,
+            pages=persisted.pages,
+            api_endpoints=persisted.api_endpoints,
+            discovered_at=persisted.discovered_at,
+            api_inventory=persisted.api_inventory,
+        )
+    except Exception as exc:
+        logger.warning("Could not persist discovery surface: %s", exc)
+
+
+def _config_dir_for_discovery(config: Config) -> Path | None:
+    results_dir = getattr(config, "results_dir", None)
+    if not isinstance(results_dir, (str, Path)):
+        return None
+    return Path(results_dir).parent
+
+
+def _page_path_for_target(page: str, target: str) -> str:
+    text = str(page or "").strip()
+    if not text:
+        return "/"
+    parsed_page = urlparse(text)
+    if parsed_page.scheme and parsed_page.netloc:
+        page_origin = f"{parsed_page.scheme}://{parsed_page.netloc}".lower()
+        target_origin = _origin_for_url(target)
+        if page_origin == target_origin:
+            return parsed_page.path or "/"
+        return text
+    if not text.startswith("/"):
+        text = "/" + text
+    return text
+
+
+def _origin_for_url(url: str) -> str:
+    parsed = urlparse(str(url or ""))
+    if not parsed.scheme or not parsed.netloc:
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}".lower()
+
+
+def _dedupe_preserve(values: Any) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            result.append(text)
+    return result
 
 
 # --------------------------------------------------------------------------- #
