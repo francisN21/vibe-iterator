@@ -7,6 +7,7 @@ import json
 import logging
 import socket
 import uuid
+from copy import deepcopy
 from typing import Any
 from urllib.parse import urlparse
 
@@ -275,6 +276,7 @@ class StartScanRequest(BaseModel):
     api_intelligence_mode: str | None = None
     scan_timing_profile: str | None = None
     abuse_rate_limit_mode: str | None = None
+    extra_pages: list[str] | None = None
 
 
 class MarkItem(BaseModel):
@@ -372,6 +374,69 @@ def _scan_timing_config(config: Any) -> dict[str, Any]:
     }
 
 
+def _scan_config_for_request(config: Any, body: StartScanRequest) -> Any:
+    run_config = deepcopy(config)
+    extra_pages = _normalize_extra_pages(body.extra_pages or [], config.target, config.pages)
+    if extra_pages:
+        run_config.pages = [*config.pages, *extra_pages]
+    return run_config
+
+
+def _normalize_extra_pages(values: list[str], target: str, existing_pages: list[str]) -> list[str]:
+    if not values:
+        return []
+
+    target_origin = _origin_for_url(target)
+    existing = {_normalize_page_path(page) for page in existing_pages}
+    normalized_pages: list[str] = []
+    seen = set(existing)
+
+    for raw in values:
+        page = _normalize_extra_page(raw, target_origin)
+        if page in seen:
+            continue
+        seen.add(page)
+        normalized_pages.append(page)
+
+    return normalized_pages
+
+
+def _normalize_extra_page(raw: str, target_origin: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="extra_pages cannot include blank values.")
+    if text.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+        raise HTTPException(status_code=400, detail=f"Invalid extra_pages entry: {text!r}.")
+
+    parsed = urlparse(text)
+    if parsed.scheme or parsed.netloc:
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise HTTPException(status_code=400, detail=f"Invalid extra_pages URL: {text!r}.")
+        if _origin_for_url(text) != target_origin:
+            raise HTTPException(
+                status_code=400,
+                detail=f"extra_pages must be same-origin as the target: {text}",
+            )
+        return _normalize_page_path(parsed.path or "/")
+
+    return _normalize_page_path(text)
+
+
+def _normalize_page_path(path: str) -> str:
+    parsed = urlparse(str(path or "").strip())
+    text = parsed.path or "/"
+    if not text.startswith("/"):
+        text = "/" + text
+    return text
+
+
+def _origin_for_url(url: str) -> str:
+    parsed = urlparse(str(url or ""))
+    if not parsed.scheme or not parsed.netloc:
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}".lower()
+
+
 # --------------------------------------------------------------------------- #
 # Routes                                                                       #
 # --------------------------------------------------------------------------- #
@@ -409,6 +474,8 @@ async def start_scan(body: StartScanRequest, request: Request) -> dict:
                     ),
                 )
 
+    run_config = _scan_config_for_request(config, body)
+
     if body.api_intelligence_mode is not None:
         if body.api_intelligence_mode not in _API_INTELLIGENCE_MODES:
             valid = ", ".join(sorted(_API_INTELLIGENCE_MODES))
@@ -416,7 +483,7 @@ async def start_scan(body: StartScanRequest, request: Request) -> dict:
                 status_code=400,
                 detail=f"Invalid api_intelligence_mode: '{body.api_intelligence_mode}'. Valid modes: {valid}.",
             )
-        config.api_intelligence.mode = body.api_intelligence_mode
+        run_config.api_intelligence.mode = body.api_intelligence_mode
 
     if body.scan_timing_profile is not None:
         if body.scan_timing_profile not in _SCAN_TIMING_MODES:
@@ -425,7 +492,7 @@ async def start_scan(body: StartScanRequest, request: Request) -> dict:
                 status_code=400,
                 detail=f"Invalid scan_timing_profile: '{body.scan_timing_profile}'. Valid profiles: {valid}.",
             )
-        _apply_scan_timing_profile(config, body.scan_timing_profile)
+        _apply_scan_timing_profile(run_config, body.scan_timing_profile)
 
     if body.abuse_rate_limit_mode is not None:
         if body.abuse_rate_limit_mode not in _ABUSE_RATE_LIMIT_MODES:
@@ -434,7 +501,7 @@ async def start_scan(body: StartScanRequest, request: Request) -> dict:
                 status_code=400,
                 detail=f"Invalid abuse_rate_limit_mode: '{body.abuse_rate_limit_mode}'. Valid modes: {valid}.",
             )
-        config.abuse_rate_limit.mode = body.abuse_rate_limit_mode
+        run_config.abuse_rate_limit.mode = body.abuse_rate_limit_mode
 
     loop = asyncio.get_event_loop()
     scan_id = str(uuid.uuid4())
@@ -444,7 +511,7 @@ async def start_scan(body: StartScanRequest, request: Request) -> dict:
         asyncio.run_coroutine_threadsafe(manager.broadcast(payload), loop)
 
     new_runner = ScanRunner(
-        config,
+        run_config,
         on_event=on_event,
         scanner_overrides=body.scanner_overrides,
         scan_id=scan_id,
@@ -462,7 +529,7 @@ async def start_scan(body: StartScanRequest, request: Request) -> dict:
         if result is not None:
             from vibe_iterator.history import save_result
             try:
-                save_result(result, config.results_dir)
+                save_result(result, run_config.results_dir)
             except Exception as exc:
                 logger.warning("Could not save scan result: %s", exc)
 
