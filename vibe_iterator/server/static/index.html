@@ -105,8 +105,16 @@
         <span class="config-label">Pages to crawl</span>
         <span class="config-value config-value-with-action">
           <span id="cfg-pages">—</span>
+          <button class="icon-btn show-pages-btn" id="show-pages-btn" type="button" title="Show pages to crawl" aria-label="Show pages to crawl">⌄</button>
           <button class="icon-btn add-pages-btn" id="add-pages-btn" type="button" title="Add pages for this run" aria-label="Add pages for this run">+</button>
         </span>
+      </div>
+      <div class="crawl-pages-panel hidden" id="crawl-pages-panel">
+        <div class="crawl-pages-panel-head">
+          <span>Pages queued for crawl</span>
+          <span id="crawl-pages-panel-count">0</span>
+        </div>
+        <div class="crawl-pages-list" id="crawl-pages-list"></div>
       </div>
       <div class="extra-pages-panel hidden" id="extra-pages-panel">
         <label class="extra-pages-label" for="extra-pages-input">Additional pages for this run</label>

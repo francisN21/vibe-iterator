@@ -157,9 +157,18 @@ function renderHomeConfig(cfg) {
 }
 
 function initExtraPagesControl() {
+  const showBtn = document.getElementById('show-pages-btn');
+  const pagesPanel = document.getElementById('crawl-pages-panel');
   const btn = document.getElementById('add-pages-btn');
   const panel = document.getElementById('extra-pages-panel');
   const input = document.getElementById('extra-pages-input');
+  if (showBtn && pagesPanel) {
+    showBtn.addEventListener('click', () => {
+      pagesPanel.classList.toggle('hidden');
+      showBtn.classList.toggle('active', !pagesPanel.classList.contains('hidden'));
+      renderCrawlPagesList();
+    });
+  }
   if (!btn || !panel || !input) return;
 
   btn.addEventListener('click', () => {
@@ -185,6 +194,7 @@ function updateExtraPagesState() {
   if (list) {
     list.innerHTML = _extraPages.map(page => `<span>${escHtml(page)}</span>`).join('');
   }
+  renderCrawlPagesList();
 
   const warning = document.getElementById('extra-pages-warning');
   if (warning) {
@@ -193,6 +203,25 @@ function updateExtraPagesState() {
       : '';
     warning.classList.toggle('hidden', normalized.ignored.length === 0);
   }
+}
+
+function renderCrawlPagesList() {
+  const list = document.getElementById('crawl-pages-list');
+  const count = document.getElementById('crawl-pages-panel-count');
+  if (!list) return;
+
+  const configuredPages = (_homeConfig?.pages || []).map(normalizePagePath).filter(Boolean);
+  const rows = [
+    ...configuredPages.map(page => ({ page, source: 'config' })),
+    ..._extraPages.map(page => ({ page, source: 'manual' })),
+  ];
+  if (count) count.textContent = `${rows.length}`;
+  list.innerHTML = rows.map(({ page, source }) => `
+    <div class="crawl-pages-item">
+      <code>${escHtml(page)}</code>
+      <span>${source}</span>
+    </div>
+  `).join('');
 }
 
 function normalizeExtraPageInput(raw) {
