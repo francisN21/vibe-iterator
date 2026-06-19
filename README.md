@@ -54,12 +54,15 @@ It then gives you a **copy-paste prompt** you can feed right back to your AI cod
 
 The latest build turns Vibe Iterator into a stronger API security intelligence layer with detailed scan trace evidence and target-aware crawler memory, not just a collection of individual runtime scanners.
 
+- **v0.1.0 release-ready baseline** packages the current dashboard, scanner suite, API Intelligence layer, audit reporting, diagnostic logs, and privacy cleanup into the first public GitHub release.
 - **API Intelligence Foundation** builds a method-aware inventory of your app's API surface from browser traffic, configured pages, bounded route discovery, method probing, and hidden parameter inference.
 - **Target-scoped discovery memory** saves crawled pages and API surface by frontend/backend pair, so routes from one app are not reused when you scan a different app.
 - **Smarter page crawling** now follows same-origin links, form actions, and common SPA route attributes while keeping discovery bounded by the configured spider limits.
+- **Manual crawl page overrides** let you inspect discovered pages before a run and add must-hit routes for the current scan without polluting saved discovery memory.
 - **Safe-by-default discovery** uses safe API inventory mode for public domains and aggressive mode for localhost/private apps, with a dashboard toggle so users can choose the right scan intensity.
 - **Inventory-fed scanners** now share discovered endpoints and parameters with API exposure, rate limiting, abuse protection, mass assignment, IDOR, SSRF, path traversal, open redirect, and GraphQL checks.
 - **API Inventory reports** appear in the dashboard and exported HTML report with method, path, status, content type, auth hints, source, confidence, risk tags, and inferred parameters.
+- **Per-run diagnostic logs** write timestamped, redacted troubleshooting files under `logs/` so users can share scan failures without committing local artifacts.
 - **Login automation is more resilient**: cookie/privacy banners are dismissed when they block submit buttons, same-route session creation is detected, and CSP script-blocking errors are surfaced with actionable diagnostics.
 - **False-positive controls are stricter** across the newer scanner families: findings are biased toward runtime proof, structured evidence, replay evidence, accepted mutation proof, callback proof, or protocol handshakes instead of weak text matches.
 
@@ -272,10 +275,10 @@ Phase 6 and later tightened the scanners around runtime proof instead of loose p
 
 Current validation snapshot for this branch:
 
-- `python -m pytest -q`: 790 passed, 4 skipped
+- `python -m pytest -q`: 801 passed, 4 skipped
 - `python -m ruff check .`: passed
 - Scanner exposure matrix: 31 registered scanners, 31 preset-visible scanners, no missing config/server metadata/module mappings
-- Recent wheel build/install smoke passed, including installed `vibe-iterator --help`
+- Tracked privacy scan: no checked-in `.env`, run logs, result JSON, discovery memory, Graphify output, or local handoff memory
 
 ---
 
@@ -672,6 +675,7 @@ Scanner documentation coverage is enforced by `docs/SCANNER_COVERAGE.md` and `py
 | 8     | Expanded exploit-family coverage: SSRF, traversal, CSRF, GraphQL, webhooks, WebSockets, unsafe payloads, file upload | ✅ Done |
 | 9     | API Intelligence Foundation, inventory-fed scanners, safe/aggressive discovery controls, login diagnostics | ✅ Done |
 | 10    | Scan trace evidence, detailed audit reporting, target-scoped discovery memory, smarter crawler route coverage | ✅ Done |
+| 11    | Release cleanup: manual page overrides, diagnostic logs, public docs refresh, local artifact privacy hardening | ✅ Done |
 
 ---
 
@@ -698,6 +702,9 @@ Scanner documentation coverage is enforced by `docs/SCANNER_COVERAGE.md` and `py
 - [x] Login diagnostics: consent-banner recovery, same-route auth-state detection, CSP script-blocking explanations
 - [x] Scan trace evidence: tested checks, passed checks, skipped/inconclusive checks, and request/response proof in dashboard/report output
 - [x] Smarter crawler memory: frontend/backend-pair scoped discovery memory, SPA route hints, form actions, and bounded JS-route recrawl
+- [x] Manual crawl page overrides and pre-run page list visibility
+- [x] Per-run diagnostic logs with redaction and local-only ignore coverage
+- [x] Public release cleanup: neutral docs/test examples and no tracked local run artifacts
 
 ---
 
