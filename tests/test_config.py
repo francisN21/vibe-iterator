@@ -520,11 +520,11 @@ def test_api_intelligence_defaults(tmp_path, monkeypatch):
 
 def test_discovery_memory_merges_only_matching_target_pair(tmp_path, monkeypatch):
     cfg_path = tmp_path / "vibe-iterator.config.yaml"
-    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
-    matching_key = target_pair_key("https://determinext.com", "https://api.determinext.com")
+    cfg_path.write_text("target: https://example-saas.test\npages: ['/']\n", encoding="utf-8")
+    matching_key = target_pair_key("https://example-saas.test", "https://api.example-saas.test")
     other_key = target_pair_key(
-        "https://sharkyspestcontrolbayarea.com",
-        "https://api.sharkyspestcontrolbayarea.com",
+        "https://example-services.test",
+        "https://api.example-services.test",
     )
     (tmp_path / DISCOVERY_MEMORY_NAME).write_text(
         json.dumps(
@@ -532,14 +532,14 @@ def test_discovery_memory_merges_only_matching_target_pair(tmp_path, monkeypatch
                 "version": 1,
                 "targets": {
                     matching_key: {
-                        "frontend_url": "https://determinext.com",
-                        "backend_url": "https://api.determinext.com",
+                        "frontend_url": "https://example-saas.test",
+                        "backend_url": "https://api.example-saas.test",
                         "pages": ["/billing", "/admin"],
                         "api_endpoints": [],
                     },
                     other_key: {
-                        "frontend_url": "https://sharkyspestcontrolbayarea.com",
-                        "backend_url": "https://api.sharkyspestcontrolbayarea.com",
+                        "frontend_url": "https://example-services.test",
+                        "backend_url": "https://api.example-services.test",
                         "pages": ["/pest-control", "/termite"],
                         "api_endpoints": [],
                     },
@@ -551,7 +551,7 @@ def test_discovery_memory_merges_only_matching_target_pair(tmp_path, monkeypatch
     monkeypatch.delenv("VIBE_ITERATOR_TARGET", raising=False)
     monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
     monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
-    monkeypatch.setenv("VIBE_ITERATOR_BACKEND_URL", "https://api.determinext.com")
+    monkeypatch.setenv("VIBE_ITERATOR_BACKEND_URL", "https://api.example-saas.test")
 
     cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
 
@@ -563,7 +563,7 @@ def test_discovery_memory_merges_only_matching_target_pair(tmp_path, monkeypatch
 
 def test_unscoped_legacy_sidecar_is_ignored_by_config(tmp_path, monkeypatch):
     cfg_path = tmp_path / "vibe-iterator.config.yaml"
-    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
+    cfg_path.write_text("target: https://example-saas.test\npages: ['/']\n", encoding="utf-8")
     (tmp_path / "vibe-iterator.discovered.yaml").write_text(
         yaml.safe_dump({"pages": ["/stale-from-other-app"]}),
         encoding="utf-8",
@@ -580,12 +580,12 @@ def test_unscoped_legacy_sidecar_is_ignored_by_config(tmp_path, monkeypatch):
 
 def test_matching_legacy_sidecar_is_still_merged(tmp_path, monkeypatch):
     cfg_path = tmp_path / "vibe-iterator.config.yaml"
-    cfg_path.write_text("target: https://determinext.com\npages: ['/']\n", encoding="utf-8")
+    cfg_path.write_text("target: https://example-saas.test\npages: ['/']\n", encoding="utf-8")
     (tmp_path / "vibe-iterator.discovered.yaml").write_text(
         yaml.safe_dump(
             {
-                "target": "https://determinext.com",
-                "backend_url": "https://api.determinext.com",
+                "target": "https://example-saas.test",
+                "backend_url": "https://api.example-saas.test",
                 "pages": ["/legacy-match"],
             }
         ),
@@ -594,7 +594,7 @@ def test_matching_legacy_sidecar_is_still_merged(tmp_path, monkeypatch):
     monkeypatch.delenv("VIBE_ITERATOR_TARGET", raising=False)
     monkeypatch.setenv("VIBE_ITERATOR_TEST_EMAIL", "a@example.com")
     monkeypatch.setenv("VIBE_ITERATOR_TEST_PASSWORD", "pw")
-    monkeypatch.setenv("VIBE_ITERATOR_BACKEND_URL", "https://api.determinext.com")
+    monkeypatch.setenv("VIBE_ITERATOR_BACKEND_URL", "https://api.example-saas.test")
 
     cfg = load_config(yaml_path=cfg_path, env_path=tmp_path / ".missing.env")
 

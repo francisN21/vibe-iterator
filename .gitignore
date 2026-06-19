@@ -29,6 +29,9 @@ vibe-iterator.discovery-memory.json
 vibe-iterator-results/
 vibe-iterator-report-*.html
 screenshots/
+logs/
+graphify-out/
+docs/results.md
 
 # IDE
 .vscode/

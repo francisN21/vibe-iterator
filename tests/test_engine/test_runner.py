@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -33,6 +34,7 @@ def _make_config(stage_scanners: list[str] | None = None) -> MagicMock:
     config.scanner_timeout_seconds = 60
     config.scanners_for_stage.return_value = stage_scanners or ["data_leakage"]
     config.api_intelligence = ApiIntelligenceConfig(mode="safe")
+    config.results_dir = None
     return config
 
 
@@ -179,6 +181,46 @@ class TestScanRunnerEvents:
             and event.data == {"url": "http://localhost:3000/"}
             for event in events
         )
+
+    @pytest.mark.asyncio
+    async def test_run_creates_per_run_log_file_beside_results_dir(self, tmp_path) -> None:
+        config = _make_config(["data_leakage"])
+        config.results_dir = tmp_path / "vibe-iterator-results"
+        events: list[ScanEvent] = []
+        runner = ScanRunner(config, on_event=events.append, scan_id="log-run-test")
+
+        mock_scanner = MagicMock()
+        mock_scanner.name = "data_leakage"
+        mock_scanner.category = "Data Leakage"
+        mock_scanner.requires_stack = ["any"]
+        mock_scanner.requires_second_account = False
+        mock_scanner.run.return_value = []
+
+        pages = [SimpleNamespace(url="http://localhost:3000/", status_code=200)]
+        mock_session = MagicMock()
+
+        with patch("vibe_iterator.engine.runner._load_scanner", return_value=mock_scanner), \
+                patch("vibe_iterator.crawler.browser.launch", return_value=mock_session), \
+                patch("vibe_iterator.crawler.auth.login"), \
+                patch("vibe_iterator.crawler.navigator.crawl_pages", return_value=pages), \
+                patch("vibe_iterator.listeners.network.NetworkListener.attach"), \
+                patch("vibe_iterator.listeners.console.ConsoleListener.attach"), \
+                patch("vibe_iterator.listeners.storage.StorageListener.capture"), \
+                patch("vibe_iterator.listeners.network.NetworkListener.summary", return_value={"total": 0}), \
+                patch("vibe_iterator.listeners.network.NetworkListener.detach"), \
+                patch("vibe_iterator.listeners.console.ConsoleListener.detach"):
+            result = await runner.run("dev")
+
+        assert result.log_path is not None
+        log_path = tmp_path / "logs" / Path(result.log_path).name
+        assert Path(result.log_path) == log_path
+        log_text = log_path.read_text(encoding="utf-8")
+        assert "scan_started" in log_text
+        assert "scanner_started" in log_text
+        assert "[data_leakage]" in log_text
+        assert "scan_completed" in log_text
+        started_event = next(event for event in events if event.type == "scan_started")
+        assert started_event.data["log_path"] == str(log_path)
 
     @pytest.mark.asyncio
     async def test_result_is_stored_after_run(self) -> None:

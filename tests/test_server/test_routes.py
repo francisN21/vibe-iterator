@@ -329,6 +329,56 @@ async def test_start_scan_accepts_timing_profile() -> None:
 
 
 @pytest.mark.asyncio
+async def test_start_scan_merges_extra_pages_for_single_run() -> None:
+    cfg = _make_config(target="https://example-services.test")
+    app = create_app(cfg)
+
+    with patch("vibe_iterator.server.routes.ScanRunner") as MockRunner:
+        mock_instance = MagicMock()
+        mock_instance.get_result.return_value = None
+        mock_instance.run = AsyncMock(return_value=_make_scan_result())
+        MockRunner.return_value = mock_instance
+
+        async with await _client(app) as c:
+            r = await c.post(
+                "/api/scan/start",
+                json={
+                    "stage": "dev",
+                    "extra_pages": [
+                        "/signup",
+                        "contact",
+                        "https://example-services.test/pricing?utm=scan",
+                    ],
+                },
+            )
+
+    assert r.status_code == 200
+    run_config = MockRunner.call_args.args[0]
+    assert run_config is not cfg
+    assert run_config.pages == ["/", "/dashboard", "/signup", "/contact", "/pricing"]
+    assert cfg.pages == ["/", "/dashboard"]
+
+
+@pytest.mark.asyncio
+async def test_start_scan_rejects_external_extra_page() -> None:
+    cfg = _make_config(target="https://example-services.test")
+    app = create_app(cfg)
+
+    async with await _client(app) as c:
+        r = await c.post(
+            "/api/scan/start",
+            json={
+                "stage": "dev",
+                "extra_pages": ["https://evil.example/signup"],
+            },
+        )
+
+    assert r.status_code == 400
+    assert "extra_pages" in r.json()["detail"]
+    assert "same-origin" in r.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_start_scan_rejects_invalid_api_intelligence_mode() -> None:
     app = create_app(_make_config())
 

@@ -56,6 +56,23 @@ def test_dashboard_has_abuse_rate_limit_selector() -> None:
     assert "Use it only on apps you own or have permission to test." in index
 
 
+def test_dashboard_has_manual_page_override_controls() -> None:
+    index = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="add-pages-btn"' in index
+    assert 'id="show-pages-btn"' in index
+    assert 'id="crawl-pages-panel"' in index
+    assert 'id="crawl-pages-list"' in index
+    assert 'id="extra-pages-input"' in index
+    assert 'id="extra-pages-panel"' in index
+    assert "renderCrawlPagesList" in app_js
+    assert "getExtraPages()" in app_js
+    assert app_js.count("extra_pages: getExtraPages(),") == 3
+    assert "normalizeExtraPageInput" in app_js
+    assert "External URLs are ignored" in index
+
+
 def test_results_page_has_trace_sections() -> None:
     results = (STATIC_DIR / "results.html").read_text(encoding="utf-8")
     app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")

@@ -116,6 +116,12 @@ def test_serialize_result_discovered_surface_none() -> None:
     assert serialize_result(r)["discovered_surface"] is None
 
 
+def test_serialize_result_includes_log_path() -> None:
+    r = _make_result()
+    r.log_path = "logs/scan-20260617-120000-abc123.log"
+    assert serialize_result(r)["log_path"] == "logs/scan-20260617-120000-abc123.log"
+
+
 # ---------------------------------------------------------------------------
 # save_result
 # ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass
 from numbers import Real
 from typing import TYPE_CHECKING, Any
@@ -13,6 +14,7 @@ from selenium.common.exceptions import WebDriverException
 
 from vibe_iterator.config import Config, ScanTimingConfig
 from vibe_iterator.crawler.browser import BrowserSession
+from vibe_iterator.spider.dom_crawler import extract_candidate_paths
 
 if TYPE_CHECKING:
     pass
@@ -61,8 +63,18 @@ def crawl_pages(
     driver.set_page_load_timeout(_PAGE_LOAD_TIMEOUT)
     timing = _scan_timing(config)
 
-    pages = list(config.pages)
-    for index, path in enumerate(pages):
+    max_pages = _safe_positive_int(getattr(config, "spider_max_pages", None), len(config.pages))
+    max_depth = _safe_non_negative_int(getattr(config, "spider_max_depth", None), 0)
+    queued: deque[tuple[str, int]] = deque()
+    seen_paths: set[str] = set()
+    for path in config.pages:
+        normalized = _normalize_path(path)
+        if normalized not in seen_paths:
+            seen_paths.add(normalized)
+            queued.append((normalized, 0))
+
+    while queued and len(results) < max_pages:
+        path, depth = queued.popleft()
         url = _build_url(config.target, path)
         _emit_progress(on_progress, "page_crawl_started", {"url": url})
         meta = _visit(driver, url, network_listener=network_listener)
@@ -103,7 +115,26 @@ def crawl_pages(
                 "error": meta.error,
             },
         )
-        if index < len(pages) - 1:
+        if depth < max_depth and len(seen_paths) < max_pages:
+            for discovered_path in _discover_dom_paths(driver, config.target):
+                if len(seen_paths) >= max_pages:
+                    break
+                normalized_discovered = _normalize_path(discovered_path)
+                if normalized_discovered in seen_paths:
+                    continue
+                seen_paths.add(normalized_discovered)
+                queued.append((normalized_discovered, depth + 1))
+                _emit_progress(
+                    on_progress,
+                    "page_discovered",
+                    {
+                        "url": _build_url(config.target, normalized_discovered),
+                        "path": normalized_discovered,
+                        "source": "dom",
+                        "depth": depth + 1,
+                    },
+                )
+        if queued:
             _wait(
                 timing["between_pages_seconds"],
                 url=url,
@@ -136,7 +167,7 @@ def _visit(driver: object, url: str, *, network_listener: Any | None = None) -> 
                 pass
         status_code = _extract_status_from_raw_logs(raw_logs) or 200
     except WebDriverException as exc:
-        error = str(exc)[:200]
+        error = _format_navigation_error(exc)
         logger.warning("Failed to navigate to %s: %s", url, error)
 
     load_time_ms = (time.monotonic() - start) * 1000
@@ -156,12 +187,38 @@ def _visit(driver: object, url: str, *, network_listener: Any | None = None) -> 
     )
 
 
+def _format_navigation_error(exc: WebDriverException) -> str:
+    """Return the useful part of a Selenium navigation error."""
+    message = getattr(exc, "msg", None) or str(exc)
+    message = str(message).split("Stacktrace:", 1)[0]
+    message = message.replace("Message:", "", 1).strip()
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    compact = " ".join(lines)
+    return compact[:240]
+
+
 def _build_url(target: str, path: str) -> str:
     """Combine target base URL with a path, avoiding double slashes."""
     target = target.rstrip("/")
     if not path.startswith("/"):
         path = "/" + path
     return target + path
+
+
+def _normalize_path(path: str) -> str:
+    text = str(path or "").strip()
+    if not text:
+        return "/"
+    if not text.startswith("/"):
+        text = "/" + text
+    return text
+
+
+def _discover_dom_paths(driver: object, target: str) -> list[str]:
+    try:
+        return extract_candidate_paths(driver, target)
+    except Exception:
+        return []
 
 
 def _drain_performance_log(driver: object) -> list:
@@ -233,3 +290,15 @@ def _safe_seconds(value: Any, fallback: float) -> float:
     if seconds < 0:
         return fallback
     return seconds
+
+
+def _safe_positive_int(value: Any, fallback: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return max(1, fallback)
+    return max(1, value)
+
+
+def _safe_non_negative_int(value: Any, fallback: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return max(0, fallback)
+    return max(0, value)

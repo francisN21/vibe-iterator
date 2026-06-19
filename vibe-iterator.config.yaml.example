@@ -13,6 +13,7 @@ pages:
   - /profile
   - /settings
   - /upload
+  - /signup
 
 # Stage-specific scanner selection.
 # Uncomment stages to override the built-in defaults.

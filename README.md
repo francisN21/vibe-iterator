@@ -388,7 +388,7 @@ The dashboard exposes this as the **API Intelligence** selector. The results vie
 The `discover` stage saves crawler output beside your config in `vibe-iterator.discovery-memory.json`. Entries are keyed by the normalized frontend/backend pair, for example:
 
 ```text
-frontend=https://determinext.com|backend=https://api.determinext.com
+frontend=https://example-saas.test|backend=https://api.example-saas.test
 frontend=http://localhost:3000|backend=http://localhost:4000
 ```
 
@@ -399,6 +399,12 @@ Later scans merge only the pages saved for the current pair. This prevents stale
 Vibe Iterator records a scan trace for tested checks, including findings, passed checks, skipped checks, inconclusive checks, and scanner errors. Trace entries explain the common exploit or probe that was attempted, the request/response evidence captured, the observed behavior, and the verdict.
 
 The dashboard and exported HTML report include Passed Checks, API Intelligence Trace, Skipped/Inconclusive checks, and a Scan Trace Appendix with redacted JSON evidence. Recommendations are shown only for failed checks that produced findings.
+
+### Diagnostic Logs
+
+Each scan run writes a local diagnostic log under `logs/` with a timestamped filename like `scan-20260617-120000-abc123.log`. The file records scan lifecycle events, crawler page steps, scanner start/finish/error events, findings, trace events, and `vibe_iterator.*` Python logger output with scanner or component attribution.
+
+Sensitive values such as passwords, bearer tokens, cookies, API keys, and emails are redacted before they are written. Review logs before sharing them in a bug report, especially if your target app returns sensitive evidence in response bodies.
 
 ### `vibe-iterator.config.yaml`
 
@@ -626,6 +632,7 @@ Just paste it into Claude, ChatGPT, Copilot, or whatever AI you used to build th
 - **Dashboard is local-only** — the GUI on `localhost:3001` binds to `127.0.0.1`, not `0.0.0.0`. It's not accessible from your network
 - **No accounts required** — you don't sign up for anything. There's no Vibe Iterator account, no API key, no license server
 - **Your `.env` stays private** — the `.env` file is in `.gitignore` by default. The `.env.example` ships with placeholder values, never real credentials
+- **Diagnostic logs are local:** per-run logs are written under `logs/`, ignored by git, and redacted for common secrets
 - **Exported reports may contain sensitive data** — the HTML report includes raw evidence (request/response pairs, tokens, etc.). Treat it like you'd treat a security audit document — don't share it publicly
 
 **Use dedicated test accounts.** Don't point Vibe Iterator at production with real user credentials. Create test accounts specifically for security scanning.
@@ -651,7 +658,7 @@ Scanner documentation coverage is enforced by `docs/SCANNER_COVERAGE.md` and `py
 
 ## Status
 
-> **v0.1.0 -- API Intelligence, scan trace evidence, smarter target-scoped crawler, and abuse protection probes complete. 790 tests passing, 4 skipped.**
+> **v0.1.0 -- API Intelligence, scan trace evidence, smarter target-scoped crawler, abuse protection probes, and per-run diagnostic logs complete. 801 tests passing, 4 skipped.**
 
 | Phase | What                                                                                                   | Status  |
 | ----- | ------------------------------------------------------------------------------------------------------ | ------- |

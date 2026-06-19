@@ -16,6 +16,37 @@ logger = logging.getLogger(__name__)
 
 _PAGE_LOAD_TIMEOUT = 15  # seconds
 _SETTLE_DELAY = 0.3      # seconds after navigation to let async requests fire
+_DOM_ROUTE_SCRIPT = r"""
+const values = new Set();
+const attrNames = [
+  "href",
+  "action",
+  "data-href",
+  "data-url",
+  "data-route",
+  "data-path",
+  "to",
+  "routerlink",
+  "ng-reflect-router-link",
+  "xlink:href",
+  "onclick"
+];
+for (const el of document.querySelectorAll("*")) {
+  for (const attr of attrNames) {
+    const value = el.getAttribute && el.getAttribute(attr);
+    if (value) values.add(value);
+  }
+  if (el.dataset) {
+    for (const [key, value] of Object.entries(el.dataset)) {
+      const lowered = key.toLowerCase();
+      if (value && /(href|url|route|path|to|link)/.test(lowered)) {
+        values.add(value);
+      }
+    }
+  }
+}
+return Array.from(values).slice(0, 1000);
+"""
 
 
 def crawl_dom(
@@ -77,7 +108,7 @@ def crawl_dom(
             continue
 
         try:
-            for link_path in _extract_candidate_paths(driver, base):
+            for link_path in extract_candidate_paths(driver, base):
                 if link_path and link_path not in visited:
                     visited.add(link_path)
                     queue.append((link_path, depth + 1))
@@ -113,7 +144,7 @@ def _to_path(href: str, base: str) -> str | None:
         return None
 
 
-def _extract_candidate_paths(driver: Any, base: str) -> list[str]:
+def extract_candidate_paths(driver: Any, base: str) -> list[str]:
     """Extract same-origin route candidates from anchors, forms, and SPA hints."""
     candidates: list[str] = []
     for by, selector, attrs in (
@@ -136,7 +167,28 @@ def _extract_candidate_paths(driver: Any, base: str) -> list[str]:
                     path = _to_path(value, base)
                     if path:
                         candidates.append(path)
+    for raw in _browser_dom_route_values(driver):
+        for value in _route_values(raw):
+            path = _to_path(value, base)
+            if path:
+                candidates.append(path)
     return list(dict.fromkeys(candidates))
+
+
+def _extract_candidate_paths(driver: Any, base: str) -> list[str]:
+    """Backward-compatible alias for older tests/imports."""
+    return extract_candidate_paths(driver, base)
+
+
+def _browser_dom_route_values(driver: Any) -> list[str]:
+    """Ask the browser for route-like attributes across the live DOM."""
+    try:
+        values = driver.execute_script(_DOM_ROUTE_SCRIPT)
+    except Exception:
+        return []
+    if not isinstance(values, (list, tuple, set)):
+        return []
+    return [str(value) for value in values if value is not None]
 
 
 def _route_values(raw: str | None) -> list[str]:

@@ -78,6 +78,7 @@ def serialize_result(result: ScanResult) -> dict:
         "trace_events": getattr(result, "trace_events", []),
         "trace_summary": getattr(result, "trace_summary", {}),
         "timing_profile": getattr(result, "timing_profile", {}),
+        "log_path": getattr(result, "log_path", None),
         "discovered_surface": {
             "pages": result.discovered_surface.pages,
             "api_endpoints": result.discovered_surface.api_endpoints,

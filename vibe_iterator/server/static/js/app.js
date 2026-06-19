@@ -61,6 +61,7 @@ function scoreGradeClass(grade) {
 let _homeConfig = null;
 let _selectedStage = null;
 let _overrideStates = {};   // scanner_name -> checked
+let _extraPages = [];
 
 async function initHomePage() {
   try {
@@ -78,6 +79,7 @@ async function initHomePage() {
   document.getElementById('start-btn').addEventListener('click', onStartScan);
   document.getElementById('discover-btn').addEventListener('click', startDiscovery);
   document.getElementById('cancel-existing-btn').addEventListener('click', cancelExistingAndStart);
+  initExtraPagesControl();
 
   const apiIntelMode = document.getElementById('api-intel-mode');
   if (apiIntelMode) {
@@ -104,6 +106,10 @@ function getScanTimingProfile() {
   return document.getElementById('scan-timing-profile')?.value || 'balanced';
 }
 
+function getExtraPages() {
+  return [..._extraPages];
+}
+
 function updateApiIntelligenceWarning() {
   const warning = document.getElementById('api-intel-warning');
   if (!warning) return;
@@ -125,7 +131,7 @@ function renderHomeConfig(cfg) {
   // Config summary
   document.getElementById('cfg-email').textContent = cfg.test_email_masked;
   document.getElementById('cfg-target').textContent = cfg.target;
-  document.getElementById('cfg-pages').textContent = `${cfg.pages_count} pages`;
+  updateExtraPagesState();
   document.getElementById('cfg-stack').textContent =
     `${cfg.stack.backend} (${cfg.stack.detection_source})`;
 
@@ -148,6 +154,131 @@ function renderHomeConfig(cfg) {
 
   // Check if scan already running
   checkRunningState();
+}
+
+function initExtraPagesControl() {
+  const showBtn = document.getElementById('show-pages-btn');
+  const pagesPanel = document.getElementById('crawl-pages-panel');
+  const btn = document.getElementById('add-pages-btn');
+  const panel = document.getElementById('extra-pages-panel');
+  const input = document.getElementById('extra-pages-input');
+  if (showBtn && pagesPanel) {
+    showBtn.addEventListener('click', () => {
+      pagesPanel.classList.toggle('hidden');
+      showBtn.classList.toggle('active', !pagesPanel.classList.contains('hidden'));
+      renderCrawlPagesList();
+    });
+  }
+  if (!btn || !panel || !input) return;
+
+  btn.addEventListener('click', () => {
+    panel.classList.toggle('hidden');
+    btn.classList.toggle('active', !panel.classList.contains('hidden'));
+    if (!panel.classList.contains('hidden')) input.focus();
+  });
+  input.addEventListener('input', updateExtraPagesState);
+}
+
+function updateExtraPagesState() {
+  const normalized = normalizeExtraPageInput(document.getElementById('extra-pages-input')?.value || '');
+  _extraPages = normalized.pages;
+
+  const baseCount = Number(_homeConfig?.pages_count || (_homeConfig?.pages || []).length || 0);
+  const total = baseCount + _extraPages.length;
+  const countEl = document.getElementById('cfg-pages');
+  if (countEl) {
+    countEl.textContent = `${total} page${total === 1 ? '' : 's'}`;
+  }
+
+  const list = document.getElementById('extra-pages-list');
+  if (list) {
+    list.innerHTML = _extraPages.map(page => `<span>${escHtml(page)}</span>`).join('');
+  }
+  renderCrawlPagesList();
+
+  const warning = document.getElementById('extra-pages-warning');
+  if (warning) {
+    warning.textContent = normalized.ignored.length
+      ? `Ignored external or invalid entries: ${normalized.ignored.join(', ')}`
+      : '';
+    warning.classList.toggle('hidden', normalized.ignored.length === 0);
+  }
+}
+
+function renderCrawlPagesList() {
+  const list = document.getElementById('crawl-pages-list');
+  const count = document.getElementById('crawl-pages-panel-count');
+  if (!list) return;
+
+  const configuredPages = (_homeConfig?.pages || []).map(normalizePagePath).filter(Boolean);
+  const rows = [
+    ...configuredPages.map(page => ({ page, source: 'config' })),
+    ..._extraPages.map(page => ({ page, source: 'manual' })),
+  ];
+  if (count) count.textContent = `${rows.length}`;
+  list.innerHTML = rows.map(({ page, source }) => `
+    <div class="crawl-pages-item">
+      <code>${escHtml(page)}</code>
+      <span>${source}</span>
+    </div>
+  `).join('');
+}
+
+function normalizeExtraPageInput(raw) {
+  const target = _homeConfig?.target || window.location.origin;
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(target).origin;
+  } catch { targetOrigin = ''; }
+
+  const existing = new Set((_homeConfig?.pages || []).map(normalizePagePath).filter(Boolean));
+  const seen = new Set(existing);
+  const pages = [];
+  const ignored = [];
+  const entries = String(raw || '').split(/[\n,]+/).map(v => v.trim()).filter(Boolean);
+
+  entries.forEach(entry => {
+    const page = normalizeExtraPageEntry(entry, targetOrigin);
+    if (!page) {
+      ignored.push(entry);
+      return;
+    }
+    if (seen.has(page)) return;
+    seen.add(page);
+    pages.push(page);
+  });
+
+  return { pages, ignored };
+}
+
+function normalizeExtraPageEntry(entry, targetOrigin) {
+  if (/^(#|mailto:|tel:|javascript:|data:)/i.test(entry)) return null;
+  try {
+    if (/^https?:\/\//i.test(entry)) {
+      const url = new URL(entry);
+      if (url.origin !== targetOrigin) return null;
+      return normalizePagePath(url.pathname || '/');
+    }
+  } catch {
+    return null;
+  }
+  return normalizePagePath(entry);
+}
+
+function normalizePagePath(value) {
+  const text = String(value || '').trim();
+  if (!text) return null;
+  if (/^https?:\/\//i.test(text)) {
+    try {
+      return normalizePagePath(new URL(text).pathname || '/');
+    } catch {
+      return null;
+    }
+  }
+  if (/^(#|mailto:|tel:|javascript:|data:)/i.test(text)) return null;
+  const path = text.split('?')[0].split('#')[0].trim();
+  if (!path) return '/';
+  return path.startsWith('/') ? path : `/${path}`;
 }
 
 function renderStageCards(cfg) {
@@ -332,6 +463,7 @@ async function onStartScan() {
         api_intelligence_mode: getApiIntelligenceMode(),
         abuse_rate_limit_mode: getAbuseRateLimitMode(),
         scan_timing_profile: getScanTimingProfile(),
+        extra_pages: getExtraPages(),
       }),
     });
     window.location.href = `/scan?stage=${encodeURIComponent(_selectedStage)}`;
@@ -365,6 +497,7 @@ async function startDiscovery() {
         api_intelligence_mode: getApiIntelligenceMode(),
         abuse_rate_limit_mode: getAbuseRateLimitMode(),
         scan_timing_profile: getScanTimingProfile(),
+        extra_pages: getExtraPages(),
       }),
     });
     window.location.href = '/scan?stage=discover';
@@ -428,6 +561,7 @@ async function startFirebaseScan() {
         api_intelligence_mode: getApiIntelligenceMode(),
         abuse_rate_limit_mode: getAbuseRateLimitMode(),
         scan_timing_profile: getScanTimingProfile(),
+        extra_pages: getExtraPages(),
       }),
     });
     window.location.href = '/scan?stage=firebase';

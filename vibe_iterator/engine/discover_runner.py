@@ -175,6 +175,17 @@ def _write_sidecar(
         yaml.dump(data, fh, default_flow_style=False, allow_unicode=True)
 
 
+def write_discovery_sidecar(
+    result: DiscoveryResult,
+    path: Path,
+    *,
+    target_url: str | None = None,
+    backend_url: str | None = None,
+) -> None:
+    """Write the legacy discovery YAML sidecar with target metadata."""
+    _write_sidecar(result, path, target_url=target_url, backend_url=backend_url)
+
+
 def load_sidecar(yaml_dir: Path | None = None) -> DiscoveryResult | None:
     """Load vibe-iterator.discovered.yaml if it exists. Returns None if absent."""
     sidecar_dir = yaml_dir or Path.cwd()
