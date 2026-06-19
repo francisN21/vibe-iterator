@@ -184,8 +184,8 @@ Configures endpoint discovery behavior when running `--stage discover`.
 **Discovery memory:** After a discover run, `vibe-iterator.discovery-memory.json` is written beside your config. All subsequent scan stages merge only the `pages` saved for the current normalized frontend/backend pair. Examples:
 
 ```text
-frontend=https://sharkyspestcontrolbayarea.com|backend=https://api.sharkyspestcontrolbayarea.com
-frontend=https://determinext.com|backend=https://api.determinext.com
+frontend=https://example-services.test|backend=https://api.example-services.test
+frontend=https://example-saas.test|backend=https://api.example-saas.test
 frontend=http://localhost:3000|backend=http://localhost:4000
 ```
 

@@ -121,8 +121,8 @@ async def test_api_inventory_trace_survives_when_no_scanner_runs() -> None:
 @pytest.mark.asyncio
 async def test_normal_scan_persists_current_target_discovery_surface(tmp_path: Path) -> None:
     cfg = _make_config()
-    cfg.target = "https://sharkyspestcontrolbayarea.com"
-    cfg.backend_url = "https://api.sharkyspestcontrolbayarea.com"
+    cfg.target = "https://example-services.test"
+    cfg.backend_url = "https://api.example-services.test"
     cfg.results_dir = tmp_path / "vibe-iterator-results"
     runner = ScanRunner(cfg, on_event=lambda event: None, scan_id="inventory-persist-test")
 
@@ -138,7 +138,7 @@ async def test_normal_scan_persists_current_target_discovery_surface(tmp_path: P
         NetworkRequest(
             request_id="request-1",
             method="POST",
-            url="https://api.sharkyspestcontrolbayarea.com/api/contact",
+            url="https://api.example-services.test/api/contact",
             headers={"Content-Type": "application/json"},
             post_data='{"email":"a@example.com"}',
             timestamp=1.0,
@@ -149,8 +149,8 @@ async def test_normal_scan_persists_current_target_discovery_surface(tmp_path: P
     network.summary.return_value = {"total": 1, "GET": 0, "POST": 1, "PUT": 0, "DELETE": 0, "PATCH": 0}
 
     pages = [
-        SimpleNamespace(url="https://sharkyspestcontrolbayarea.com/", status_code=200),
-        SimpleNamespace(url="https://sharkyspestcontrolbayarea.com/signup", status_code=200),
+        SimpleNamespace(url="https://example-services.test/", status_code=200),
+        SimpleNamespace(url="https://example-services.test/signup", status_code=200),
     ]
 
     with patch("vibe_iterator.engine.runner._load_scanner", return_value=scanner), \
@@ -164,7 +164,7 @@ async def test_normal_scan_persists_current_target_discovery_surface(tmp_path: P
 
     assert result.status == "completed"
     sidecar = yaml.safe_load((tmp_path / "vibe-iterator.discovered.yaml").read_text(encoding="utf-8"))
-    assert sidecar["frontend_url"] == "https://sharkyspestcontrolbayarea.com"
-    assert sidecar["backend_url"] == "https://api.sharkyspestcontrolbayarea.com"
+    assert sidecar["frontend_url"] == "https://example-services.test"
+    assert sidecar["backend_url"] == "https://api.example-services.test"
     assert sidecar["pages"] == ["/", "/signup"]
     assert sidecar["api_endpoints"] == ["POST /api/contact"]

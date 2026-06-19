@@ -388,7 +388,7 @@ The dashboard exposes this as the **API Intelligence** selector. The results vie
 The `discover` stage saves crawler output beside your config in `vibe-iterator.discovery-memory.json`. Entries are keyed by the normalized frontend/backend pair, for example:
 
 ```text
-frontend=https://determinext.com|backend=https://api.determinext.com
+frontend=https://example-saas.test|backend=https://api.example-saas.test
 frontend=http://localhost:3000|backend=http://localhost:4000
 ```
 

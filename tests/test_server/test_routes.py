@@ -330,7 +330,7 @@ async def test_start_scan_accepts_timing_profile() -> None:
 
 @pytest.mark.asyncio
 async def test_start_scan_merges_extra_pages_for_single_run() -> None:
-    cfg = _make_config(target="https://sharkyspestcontrolbayarea.com")
+    cfg = _make_config(target="https://example-services.test")
     app = create_app(cfg)
 
     with patch("vibe_iterator.server.routes.ScanRunner") as MockRunner:
@@ -347,7 +347,7 @@ async def test_start_scan_merges_extra_pages_for_single_run() -> None:
                     "extra_pages": [
                         "/signup",
                         "contact",
-                        "https://sharkyspestcontrolbayarea.com/pricing?utm=scan",
+                        "https://example-services.test/pricing?utm=scan",
                     ],
                 },
             )
@@ -361,7 +361,7 @@ async def test_start_scan_merges_extra_pages_for_single_run() -> None:
 
 @pytest.mark.asyncio
 async def test_start_scan_rejects_external_extra_page() -> None:
-    cfg = _make_config(target="https://sharkyspestcontrolbayarea.com")
+    cfg = _make_config(target="https://example-services.test")
     app = create_app(cfg)
 
     async with await _client(app) as c:

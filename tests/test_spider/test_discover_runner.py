@@ -54,15 +54,15 @@ def test_discovery_memory_written_by_target_pair():
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         cfg = _cfg()
-        cfg.target = "https://determinext.com"
-        cfg.backend_url = "https://api.determinext.com"
+        cfg.target = "https://example-saas.test"
+        cfg.backend_url = "https://api.example-saas.test"
 
         _run(cfg, tmp_path, sitemap=["/about"], dom=["/dashboard"], api=["GET /api/users"])
 
         memory_path = tmp_path / DISCOVERY_MEMORY_NAME
         assert memory_path.exists()
         memory = json.loads(memory_path.read_text(encoding="utf-8"))
-        key = target_pair_key("https://determinext.com", "https://api.determinext.com")
+        key = target_pair_key("https://example-saas.test", "https://api.example-saas.test")
         assert key in memory["targets"]
         assert memory["targets"][key]["pages"] == ["/about", "/dashboard"]
         assert memory["targets"][key]["api_endpoints"] == ["GET /api/users"]
@@ -72,14 +72,14 @@ def test_sidecar_includes_target_pair_metadata():
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         cfg = _cfg()
-        cfg.target = "https://determinext.com"
-        cfg.backend_url = "https://api.determinext.com"
+        cfg.target = "https://example-saas.test"
+        cfg.backend_url = "https://api.example-saas.test"
 
         _run(cfg, tmp_path, sitemap=["/about"])
 
         data = (tmp_path / "vibe-iterator.discovered.yaml").read_text(encoding="utf-8")
-        assert "target: https://determinext.com" in data
-        assert "backend_url: https://api.determinext.com" in data
+        assert "target: https://example-saas.test" in data
+        assert "backend_url: https://api.example-saas.test" in data
 
 
 def test_pages_merged_and_sorted():
